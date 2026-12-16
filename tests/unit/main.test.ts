@@ -9,6 +9,7 @@ import { emptyDb, loadDb, saveDbSync } from '../../src/main/store/db'
 import { writePrefs } from '../../src/main/engine/prefs'
 import { cmpVersion } from '../../src/main/engine/chrome'
 import { SITES, baseDomain } from '../../src/main/robot/sites'
+import { CONSENT_TEXT } from '../../src/main/robot/consent'
 import { COUNTRY_CODES } from '../../src/shared/constants'
 import { normalizeDomain } from '../../src/shared/presets'
 
@@ -111,5 +112,12 @@ describe('robot : sites', () => {
     expect(baseDomain('abcnews.go.com')).toBe('go.com')
     expect(baseDomain('oesterreich.gv.at')).toBe('oesterreich.gv.at')
     expect(baseDomain('192.168.1.10')).toBe('192.168.1.10')
+  })
+})
+
+describe('robot : consentement', () => {
+  it('texte exact des boutons, apostrophes droites ou typographiques', () => {
+    for (const t of ['Tout accepter', '  ACCEPTER ', "J'accepte", 'J’accepte', 'Alle akzeptieren']) expect(CONSENT_TEXT.test(t), t).toBe(true)
+    for (const t of ['Accepter les cookies essentiels', 'Refuser', 'Personnaliser']) expect(CONSENT_TEXT.test(t), t).toBe(false)
   })
 })
