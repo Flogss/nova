@@ -77,7 +77,7 @@ export function FingerprintToast({ profileId }: { profileId: string }) {
                   </motion.div>
                 ) : (
                   <motion.div initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} className="rounded-[10px] border border-danger/40 bg-danger/12 px-2.5 py-2 flex items-center gap-2">
-                    <span className="text-xs font-[650] text-danger flex-1 truncate">Fuite détectée : {leak.failed ?? 'inconnue'}</span>
+                    <span className="text-xs font-[650] text-danger flex-1 line-clamp-2">Fuite détectée : {leak.failed ?? 'inconnue'}</span>
                     <button
                       type="button"
                       onClick={(e) => {

@@ -58,5 +58,5 @@ export function evaluateLeaks(p: Profile, probe: Probe, o: { test?: ProxyTestRes
     webdriver: probe.webdriver,
   }
   const failed = steps.find((s) => s.status === 'fail')
-  return { steps, check, failed: failed && `${failed.label} : ${failed.value}` }
+  return { steps, check, failed: failed?.label } // la valeur est déjà affichée sur la ligne du contrôle
 }
