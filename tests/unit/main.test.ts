@@ -11,7 +11,8 @@ import { cmpVersion } from '../../src/main/engine/chrome'
 import { SITES, baseDomain } from '../../src/main/robot/sites'
 import { CONSENT_TEXT } from '../../src/main/robot/consent'
 import { hourIn, inWindow, pickWarmups } from '../../src/main/robot/scheduler'
-import type { Profile } from '../../src/shared/types'
+import type { Manifest, Profile } from '../../src/shared/types'
+import { BAD_FILE, decryptManifest, encryptManifest, readProfileFiles, writeProfileFiles } from '../../src/main/transfer/transfer'
 import { COUNTRY_CODES } from '../../src/shared/constants'
 import { normalizeDomain } from '../../src/shared/presets'
 
@@ -150,5 +151,42 @@ describe('robot : planificateur', () => {
     expect(pickWarmups(ps, w, 1, () => false, now).map((p) => p.id)).toEqual(['ancien'])
     expect(pickWarmups(ps, w, 2, () => false, now)).toEqual([])
     expect(pickWarmups(ps, { ...w, enabled: false }, 0, () => false, now)).toEqual([])
+  })
+})
+
+describe('transfert', () => {
+  const manifest: Manifest = {
+    format: 'nova-profile', version: 1, exportedAt: '2026-12-16T00:00:00.000Z', app: 'Nova AntiDetect 1.0.0',
+    profile: {
+      name: 'Boutique', color: 'blue', country: 'FR', timezone: 'Europe/Paris', locale: 'fr-FR', languages: ['fr-FR', 'fr'], auto: true,
+      fingerprint: { seed: 1, noise: true, os: 'macos', osLabel: 'macOS 27', browserMajor: 159, window: { width: 1200, height: 800 }, screen: { width: 1512, height: 982 } },
+      visitedDomains: ['lemonde.fr'], createdAt: '2026-12-01T00:00:00.000Z', cookies: { target: 300, count: 120 }, warmup: { sessions: 3 },
+    },
+    cookies: [{ name: 'a', value: 'b', domain: '.lemonde.fr', path: '/', expires: -1, httpOnly: false, secure: true, sameSite: 'Lax' }],
+    files: { History: Buffer.from('historique').toString('base64') },
+  }
+
+  it('aller-retour chiffré ; mauvais mot de passe ou fichier altéré → même message', async () => {
+    const buf = await encryptManifest(manifest, 'motdepasse-solide')
+    expect(buf.subarray(0, 6).toString()).toBe('NOVAP1')
+    expect(await decryptManifest(buf, 'motdepasse-solide')).toEqual(manifest)
+    await expect(decryptManifest(buf, 'mauvais-mot-de-passe')).rejects.toThrow(BAD_FILE)
+    const tampered = Buffer.from(buf)
+    tampered[tampered.length - 1] ^= 1
+    await expect(decryptManifest(tampered, 'motdepasse-solide')).rejects.toThrow(BAD_FILE)
+    await expect(decryptManifest(Buffer.from('pas un profil'), 'x')).rejects.toThrow(BAD_FILE)
+  })
+
+  it('fichiers du profil : aller-retour, verrous ignorés, chemins hors liste refusés', () => {
+    const src = tmp()
+    writeProfileFiles(src, { History: 'aGk=', 'Local Storage/leveldb/000003.log': 'bG9n', 'Local Storage/leveldb/CURRENT': 'Yw==' })
+    writeFileSync(join(src, 'Default', 'Local Storage', 'leveldb', 'LOCK'), '')
+    const files = readProfileFiles(src)
+    expect(Object.keys(files).sort()).toEqual(['History', 'Local Storage/leveldb/000003.log', 'Local Storage/leveldb/CURRENT'])
+    const dst = tmp()
+    writeProfileFiles(dst, files)
+    expect(readFileSync(join(dst, 'Default', 'History'), 'utf8')).toBe('hi')
+    for (const bad of ['../evil', 'Local Storage/leveldb/..', 'Local Storage/leveldb/../../x', 'Cookies', '/etc/passwd'])
+      expect(() => writeProfileFiles(dst, { [bad]: 'eA==' }), bad).toThrow(BAD_FILE)
   })
 })
