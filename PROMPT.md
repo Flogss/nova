@@ -150,7 +150,7 @@ Les sous-titres en bas de la vidéo (« Créer un profil, en temps réel. », «
 │        ├─ main.tsx  App.tsx  styles.css
 │        ├─ api/ index.ts (window.api réel, sinon mock)  mock.ts  demo-data.ts
 │        ├─ store.ts          ← store maison (useSyncExternalStore)
-│        ├─ components/       ← TitleBar, Sidebar, LicenseCard, ProfileCard, ScoreRing,
+│        ├─ components/       ← TitleBar, Sidebar, ProfileCard, ScoreRing,
 │        │                       StatusPill, Chip, Button, Input, Select, Toggle, Modal,
 │        │                       SidePanel, Popover, Toasts, KpiCard, BarChart, Flag, Spinner…
 │        ├─ features/         ← NewProfileModal, ScorePanel, LaunchCheckPopover,
@@ -283,7 +283,6 @@ export interface Settings {
   warmup: { enabled: boolean; intervalHours: number; windowStart: number; windowEnd: number; maxParallel: number }; // true, 24, 9, 23, 2
   ipIntel: { provider: 'ip-api' | 'ipapi.is'; apiKey?: string };   // 'ip-api'
   latencyWarnMs: number;           // 400
-  license: { plan: 'Pro'; maxProfiles: number };                     // 100
 }
 
 export interface DbFile { version: 1; profiles: Profile[]; proxies: Proxy[]; groups: Group[]; sessions: Session[]; settings: Settings }
@@ -293,7 +292,7 @@ export type PublicProxy = Omit<Proxy, 'passwordEnc'> & { hasPassword: boolean; a
 export interface EngineInfo { found: boolean; path?: string; version?: string; major?: number; osLabel: string }
 export interface AppState {
   profiles: Profile[]; proxies: PublicProxy[]; groups: Group[]; settings: Settings;
-  running: string[]; engine: EngineInfo; license: { plan: string; used: number; max: number };
+  running: string[]; engine: EngineInfo;
 }
 
 export interface ScoreCriterion {
@@ -454,7 +453,7 @@ Tableau de bord `BarChart3` · Profils `Users` · Proxys `Globe` · Groupes `Fol
   - Actif : fond `rgba(255,255,255,0.06)`, icône `--brand`, texte blanc.
   - Inactif : texte `--text-2`, survol fond `rgba(255,255,255,0.03)`.
   - Compteur aligné à droite (11 px, `--text-3`) : Profils = nombre de profils, Proxys = nombre de proxys.
-- En bas : carte « Licence Pro » (fond `--bg-card`, rayon 12, marge interne 10×12). Ligne « Licence Pro » (11 px, `--text-3`) + « 48 / 100 » (11 px / 600, blanc). Barre de 3 px `--brand` sur une piste `rgba(255,255,255,0.08)`, largeur = utilisé / max.
+- En bas : rien. Usage personnel : ni licence ni limite de profils.
 
 **Contenu :** fond `--bg-app`, défilement vertical, marges de 28 px, en-tête de page = surtitre + titre + actions à droite.
 
@@ -463,7 +462,7 @@ Tableau de bord `BarChart3` · Profils `Users` · Proxys `Globe` · Groupes `Fol
 - En-tête : surtitre « Espace de travail », titre « Profils ».
 - À droite :
   - recherche (220×34, icône `Search`, texte d'aide « Rechercher un profil »), qui filtre en direct sur le nom, le site, le pays et le libellé du proxy ;
-  - bouton de marque « + Nouveau profil » (34 px de haut). Il est désactivé, avec l'info-bulle « Limite de la licence atteinte », quand utilisé ≥ max.
+  - bouton de marque « + Nouveau profil » (34 px de haut).
 - Si un filtre de groupe est actif : puce « Groupe : Amazon ✕ » sous le titre.
 - **Grille** : `grid-template-columns: repeat(auto-fill, minmax(232px, 1fr))`, espacement 14 px, ordre de création (le nouveau profil arrive en dernier). `content-visibility: auto` sur chaque carte.
 - **État vide** : petit F néon, « Aucun profil pour l'instant », « Créez votre premier profil : ça prend moins de 20 secondes. », bouton « Créer un profil ».
@@ -680,7 +679,6 @@ Surtitre « Espace de travail », titre « Réglages ». Sections en cartes ; ch
 | **Réchauffement automatique** | interrupteur ; « Fréquence » (toutes les 12 h / 24 h / 48 h) ; « Plage horaire » (9 h – 23 h, heure locale du profil) ; « Profils en parallèle » (1 à 4) ; note « L'application doit rester ouverte. » |
 | **Test de proxy** | « Service de géolocalisation IP » (ip-api.com — gratuit, usage non commercial / ipapi.is) ; « Clé API » (facultative pour ip-api.com, indispensable pour ipapi.is) ; « Seuil de latence » (400 ms). |
 | **Données** | « Dossier des données » (chemin) + « Ouvrir ». |
-| **Licence** | « Licence Pro — 48 profils sur 100 ». |
 | **À propos** | version, accroche, signature « Chaque profil est quelqu'un d'autre. » |
 
 ### 7.11 Splash (intro de la vidéo)
@@ -1030,7 +1028,7 @@ Tout est vert → lancement (§8.5), puis contrôles après lancement (§8.7) et
 
 **Import :**
 1. Boîte d'ouverture → mot de passe. Erreur : « Mot de passe incorrect ou fichier corrompu ».
-2. Validation, puis vérification de la limite de licence.
+2. Validation.
 3. Nouveau profil : nouvel id. Suffixe « (importé) » si le nom existe déjà. La graine est conservée si elle est unique ; sinon nouvelle graine + avertissement « Empreinte régénérée ».
 4. Proxy inclus → ajout, ou réutilisation d'un proxy identique (même hôte:port:utilisateur). Sinon, pas de proxy.
 5. Écriture de History et Bookmarks dans `Default/`.
@@ -1119,7 +1117,7 @@ Tout est vert → lancement (§8.5), puis contrôles après lancement (§8.7) et
 | Phase | Contenu | Definition of Done |
 |---|---|---|
 | **P1 — Socle et UI complète (mode démo)** | Projet electron-vite + React + TS + Tailwind v4 ; `shared/*` complet (types, schémas, pays, préréglages, score, dérivations) ; **toute** l'UI du §7 avec animations ; `api/mock.ts` + données démo ; fenêtre Electron (barre de titre, sécurité) ; preload typé. | `typecheck` + tests unitaires (score, préréglages, dérivations) verts ; `npm run dev:web` reproduit les scènes du §3 ; `npm run dev` ouvre la fenêtre Electron sans erreur. |
-| **P2 — Données et proxys réels** | `db.ts` (atomique, migrations, récupération), `secrets.ts`, IPC complet + diffusion de l'état ; parsing et import des proxys ; relais ; testeur (vitesse, service d'IP, type, DNSBL, verdict) ; CRUD profils / groupes / réglages ; `resolveSite` ; licence. | Tests unitaires (parse, dnsbl, db) verts ; test d'intégration du testeur contre un proxy-chain `Server` local ; l'UI Electron fonctionne sur de vraies données. |
+| **P2 — Données et proxys réels** | `db.ts` (atomique, migrations, récupération), `secrets.ts`, IPC complet + diffusion de l'état ; parsing et import des proxys ; relais ; testeur (vitesse, service d'IP, type, DNSBL, verdict) ; CRUD profils / groupes / réglages ; `resolveSite`. | Tests unitaires (parse, dnsbl, db) verts ; test d'intégration du testeur contre un proxy-chain `Server` local ; l'UI Electron fonctionne sur de vraies données. |
 | **P3 — Moteur navigateur** | `chrome.ts`, `prefs.ts`, `launcher.ts` (Patchright), `noise.js`, `checks.ts` (en flux), contrôles après lancement + toast natif, sessions, arrêt, premier plan, crash, fermeture propre. | `npm run test:engine` vert (§18.2 hors robot et transfert) ; lancement réel d'un profil depuis l'app. |
 | **P4 — Robot, réchauffement, score, tableau de bord** | `sites.ts`, `consent.ts`, `robot.ts` (accéléré/normal, annulation), `scheduler.ts`, score réel branché partout, `stats.ts` + Tableau de bord réel. | Test robot local vert ; progression en direct sur la carte ; KPI et histogramme justes. |
 | **P5 — Transfert, finitions, packaging** | Export / import chiffrés + modales ; Réglages complets ; menus contextuels ; états vides ; toasts ; splash ; icônes (`resources/icon.png` 1024 px généré depuis le SVG du F) ; `electron-builder.yml` (mac dmg/zip arm64+x64, win nsis x64) ; README (installation, scripts, limites V1). | Test de transfert vert ; `npm run build` OK ; `npm run dist:mac` produit une app qui démarre. |
@@ -1135,7 +1133,7 @@ Tout est vert → lancement (§8.5), puis contrôles après lancement (§8.7) et
 
 | Où | Textes |
 |---|---|
-| Coque | « Feur AntiDetect » · « Tableau de bord » · « Profils » · « Proxys » · « Groupes » · « Réglages » · « Licence Pro » · « 48 / 100 » |
+| Coque | « Feur AntiDetect » · « Tableau de bord » · « Profils » · « Proxys » · « Groupes » · « Réglages » |
 | Profils | « Espace de travail » · « Profils » · « Rechercher un profil » · « Nouveau profil » · « Lancé » · « Prêt » · « Réchauffement… » · « Erreur » · « Cookies 13/300 » · « ACCÉLÉRÉ » · « Windows 11 · Chrome 150 » · « Lancer » · « Aucun proxy » · « Aucun profil pour l'instant » · « Créez votre premier profil : ça prend moins de 20 secondes. » · « Créer un profil » |
 | Nouveau profil | « Nouveau profil » · « Nom du profil » · « ex. Boutique FR 02 » · « Site cible » · « ex. amazon.fr, vinted.fr… » · « Réglé automatiquement pour amazon.fr » · « IP en France exigée » · « Proxy dédié, jamais partagé » · « Fuseau, langue, écran : automatiques » · « Proxy » · « Choisir un proxy… » · « Résidentiel · Paris » · « FR · fixe » · « Test du proxy » · « Pays » · « Type » · « Vitesse » · « Listes noires » · « France · Paris » · « Résidentielle » · « 84 ms » · « 0 / 4 » · « Proxy sain » · « Proxy à risque » · « Proxy injoignable » · « Générer des cookies » · « Visites réelles à la création » · « Annuler » · « Créer le profil » · « Modifier le profil » · « Enregistrer » · « Groupe » · « Aucun proxy libre » · « + Ajouter un proxy… » |
 | Score | « Score de confiance » · « Amazon FR 01 · ce qu'un site anti-fraude peut juger » · « FAIBLE » · « MOYEN » · « BON » · « EXCELLENT » · « Empreinte sans fuite » · « Qualité du proxy » · « IP stable » · « Historique et cookies » · « Ancienneté » · « Réglages cohérents » · « Corriger » · « Lancer » |
@@ -1164,7 +1162,6 @@ Tout est vert → lancement (§8.5), puis contrôles après lancement (§8.7) et
 
   Les 5 autres libres ont des pays dont le nom se trie après « États-Unis » (Italie, Pays-Bas, Royaume-Uni, Suède, Suisse).
 - **Sessions des 7 derniers jours** (de lun à dim), proportions de la vidéo : 21, 26, 23, 31, 29, 36, 42.
-- **Licence de démo** : la carte affiche `used / 100` avec `used` = nombre réel de profils. Pas de faux 48.
 
 ### 20.3 Pays
 

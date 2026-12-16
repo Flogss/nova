@@ -68,6 +68,14 @@ describe('db', () => {
     expect(corrupt).toBe(join(dir, 'db.corrupt-42.json'))
     expect(readdirSync(dir)).toEqual(['db.corrupt-42.json'])
   })
+  it('base d’avant la suppression de la licence : chargée telle quelle', () => {
+    const file = join(tmp(), 'db.json')
+    const old = emptyDb()
+    writeFileSync(file, JSON.stringify({ ...old, settings: { ...old.settings, license: { plan: 'Pro', maxProfiles: 100 } } }))
+    const { db, corrupt } = loadDb(file, 42)
+    expect(corrupt).toBeUndefined()
+    expect(db.settings).toEqual(old.settings)
+  })
 })
 
 describe('prefs', () => {

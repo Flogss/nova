@@ -135,20 +135,6 @@ export function SettingsView({ state, onImportProfile }: { state: AppState; onIm
           </Row>
         </Section>
 
-        <Section title="Licence">
-          <div className="py-1">
-            <div className="flex items-center justify-between text-[13px]">
-              <span className="font-semibold">Licence {state.license.plan}</span>
-              <span className="text-t2 tnum">
-                {state.license.used} profils sur {state.license.max}
-              </span>
-            </div>
-            <div className="mt-2 h-[3px] rounded-full bg-white/8 overflow-hidden">
-              <div className="h-full bg-brand rounded-full" style={{ width: `${Math.min(100, (state.license.used / Math.max(1, state.license.max)) * 100)}%` }} />
-            </div>
-          </div>
-        </Section>
-
         <Section title="À propos">
           <div className="flex items-center gap-3 py-1">
             <LogoTile size={36} />

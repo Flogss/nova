@@ -115,7 +115,6 @@ export function createCore(host: Host): Core {
     for (const p of db.profiles) p.score = scoreOf(p).total
     return structuredClone({
       profiles: db.profiles, proxies: db.proxies.map(pub), groups: db.groups, settings: db.settings, running: running(), engine,
-      license: { plan: db.settings.license.plan, used: db.profiles.length, max: db.settings.license.maxProfiles },
       leaks, dataDir: host.dataDir, version: host.version,
     })
   }
@@ -387,7 +386,6 @@ export function createCore(host: Host): Core {
     },
 
     async createProfile(input) {
-      if (db.profiles.length >= db.settings.license.maxProfiles) throw new Error('Limite de la licence atteinte')
       assertFreeProxy(input.proxyId)
       const px = input.proxyId ? proxy(input.proxyId) : undefined
       const { screen, workArea } = host.display()
@@ -550,7 +548,6 @@ export function createCore(host: Host): Core {
       const path = await host.openFile()
       if (!path) return null
       const m = await decryptManifest(readFileSync(path), opts.password)
-      if (db.profiles.length >= db.settings.license.maxProfiles) throw new Error('Limite de la licence atteinte')
       const name = db.profiles.some((x) => x.name === m.profile.name) ? `${m.profile.name.slice(0, 30)} (importé)` : m.profile.name
       const seedTaken = seeds().includes(m.profile.fingerprint.seed)
       let proxyId: string | undefined

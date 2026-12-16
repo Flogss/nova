@@ -45,7 +45,6 @@ export interface AppState {
   settings: Settings
   running: string[]
   engine: EngineInfo
-  license: { plan: string; used: number; max: number }
   /** Contrôles après lancement en cours/terminés, par profil lancé (toast natif). */
   leaks: Record<string, LiveLeak>
   dataDir: string

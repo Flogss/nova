@@ -28,17 +28,14 @@ export function ProfilesView({ state, groupId, onClearGroup, onNew, onScore, onL
       const px = p.proxyId ? proxies.get(p.proxyId) : undefined
       return [p.name, p.targetSite ?? '', p.country, px ? proxyLabel(px) : ''].some((s) => s.toLowerCase().includes(needle))
     })
-  const full = state.license.used >= state.license.max
 
   return (
     <>
       <PageHeader eyebrow="Espace de travail" title="Profils">
         <SearchInput value={q} onChange={setQ} placeholder="Rechercher un profil" icon={Search} />
-        <span title={full ? 'Limite de la licence atteinte' : undefined}>
-          <Button variant="brand" icon={Plus} onClick={onNew} disabled={full}>
-            Nouveau profil
-          </Button>
-        </span>
+        <Button variant="brand" icon={Plus} onClick={onNew}>
+          Nouveau profil
+        </Button>
       </PageHeader>
 
       {group && (

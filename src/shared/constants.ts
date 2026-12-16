@@ -14,7 +14,6 @@ export const DEFAULT_SETTINGS: Settings = {
   warmup: { enabled: true, intervalHours: 24, windowStart: 9, windowEnd: 23, maxParallel: 2 },
   ipIntel: { provider: 'ip-api' },
   latencyWarnMs: 400,
-  license: { plan: 'Pro', maxProfiles: 100 },
 }
 
 /** Listes noires DNS interrogées par le test de proxy (tuile « Listes noires »). */

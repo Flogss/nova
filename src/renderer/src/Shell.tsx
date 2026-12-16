@@ -1,4 +1,3 @@
-import { motion } from 'motion/react'
 import { BarChart3, Folder, Globe, Minus, Settings, Square, Users, X, type LucideIcon } from 'lucide-react'
 import type { AppState } from '../../shared/types'
 import { APP_NAME } from '../../shared/brand'
@@ -36,7 +35,6 @@ export function TitleBar() {
 
 export function Sidebar({ view, onNavigate, state }: { view: View; onNavigate: (v: View) => void; state: AppState }) {
   const counts: Partial<Record<View, number>> = { profiles: state.profiles.length, proxies: state.proxies.length }
-  const { used, max, plan } = state.license
   return (
     <aside className="w-[220px] shrink-0 flex flex-col bg-side border-r border-white/7 px-3 pb-3">
       <div className="flex items-center gap-2.5 h-[60px] px-1.5">
@@ -64,17 +62,6 @@ export function Sidebar({ view, onNavigate, state }: { view: View; onNavigate: (
           )
         })}
       </nav>
-      <div className="mt-auto rounded-xl bg-card px-3 py-2.5">
-        <div className="flex items-center justify-between text-[11px]">
-          <span className="text-t3">Licence {plan}</span>
-          <span className="font-semibold text-t1 tnum">
-            {used} / {max}
-          </span>
-        </div>
-        <div className="mt-2 h-[3px] rounded-full bg-white/8 overflow-hidden">
-          <motion.div className="h-full rounded-full bg-brand" initial={false} animate={{ width: `${Math.min(100, (used / max) * 100)}%` }} />
-        </div>
-      </div>
     </aside>
   )
 }

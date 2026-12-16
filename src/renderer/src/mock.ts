@@ -171,7 +171,6 @@ export function createMockApi(): Api {
     for (const p of profiles) p.score = scoreOf(p)
     return structuredClone({
       profiles, proxies: proxies.map(pub), groups, settings, running, engine,
-      license: { plan: settings.license.plan, used: profiles.length, max: settings.license.maxProfiles },
       leaks, dataDir: 'C:\\Users\\demo\\AppData\\Roaming\\Feur AntiDetect', version: '1.0.0',
     })
   }
@@ -318,7 +317,6 @@ export function createMockApi(): Api {
     },
 
     async createProfile(input) {
-      if (profiles.length >= settings.license.maxProfiles) throw new Error('Limite de la licence atteinte')
       const px = proxyById(input.proxyId)
       if (input.proxyId && (!px || owner(px.id))) throw new Error('Ce proxy est déjà attribué à un autre profil')
       const p = makeProfile(input, {

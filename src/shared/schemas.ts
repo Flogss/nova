@@ -125,7 +125,6 @@ export const SettingsZ = z.object({
   }),
   ipIntel: z.object({ provider: z.enum(['ip-api', 'ipapi.is']), apiKey: z.string().optional() }),
   latencyWarnMs: z.number().int().min(50).max(5000),
-  license: z.object({ plan: z.literal('Pro'), maxProfiles: z.number().int().positive() }),
 })
 
 export const DbFileZ = z.object({
@@ -175,7 +174,7 @@ export const ProxyInputZ = z.object({
 })
 
 export const ProxyDefaultsZ = z.object({ protocol: ProxyProtocolZ, type: ProxyTypeZ, mode: ProxyModeZ })
-export const SettingsPatchZ = SettingsZ.omit({ license: true }).partial()
+export const SettingsPatchZ = SettingsZ.partial()
 export const GroupPatchZ = z.object({ name: Name40.optional(), color: CardColorZ.optional() })
 export const ExportOptsZ = z.object({ password: z.string().min(8).max(256), includeProxy: z.boolean() })
 export const ImportOptsZ = z.object({ password: z.string().min(1).max(256) })
