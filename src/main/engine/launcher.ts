@@ -45,6 +45,7 @@ export async function openContext(s: ContextSpec): Promise<BrowserContext> {
     geolocation: p.geolocation,
     args,
     env,
+    acceptDownloads: !s.robot,
   })
   if (p.fingerprint.noise) await ctx.addInitScript({ content: `${noiseSrc}(${p.fingerprint.seed >>> 0})` })
   if (process.platform === 'darwin') {
