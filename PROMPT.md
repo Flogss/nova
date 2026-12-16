@@ -678,7 +678,7 @@ Surtitre « Espace de travail », titre « Réglages ». Sections en cartes ; ch
 | **Empreinte** | « Bruit d'empreinte (canvas, WebGL, audio) » — interrupteur, activé par défaut — « Rend chaque profil unique sur cette machine. » |
 | **Cookies** | « Cookies générés à la création » (champ numérique, 300). |
 | **Réchauffement automatique** | interrupteur ; « Fréquence » (toutes les 12 h / 24 h / 48 h) ; « Plage horaire » (9 h – 23 h, heure locale du profil) ; « Profils en parallèle » (1 à 4) ; note « L'application doit rester ouverte. » |
-| **Test de proxy** | « Service de géolocalisation IP » (ip-api.com — gratuit, usage non commercial / ipapi.is) ; « Clé API (facultative) » ; « Seuil de latence » (400 ms). |
+| **Test de proxy** | « Service de géolocalisation IP » (ip-api.com — gratuit, usage non commercial / ipapi.is) ; « Clé API » (facultative pour ip-api.com, indispensable pour ipapi.is) ; « Seuil de latence » (400 ms). |
 | **Données** | « Dossier des données » (chemin) + « Ouvrir ». |
 | **Licence** | « Licence Pro — 48 profils sur 100 ». |
 | **À propos** | version, accroche, signature « Chaque profil est quelqu'un d'autre. » |
@@ -851,7 +851,7 @@ Chaque étape émet `proxy-test-step` et a un délai de 8 s max ; 20 s max au to
 2. **Vitesse** : 3 × `GET https://www.gstatic.com/generate_204` via le relais (undici `ProxyAgent`) → médiane en ms (« 84 ms »). Les 3 échouent → `dead`.
 3. **Pays** : service d'IP appelé via le relais, réponse validée par zod.
    - **ip-api** (par défaut) : `http://ip-api.com/json/?fields=status,message,country,countryCode,city,lat,lon,timezone,isp,org,as,mobile,proxy,hosting,query`. Gratuit, HTTP seulement, 45 requêtes/min, usage non commercial. Avec une clé : `https://pro.ip-api.com/json/?key=…&fields=…`.
-   - **ipapi.is** : `https://api.ipapi.is/`. Mapper IP, pays, ville, fuseau, coordonnées, ASN et indicateurs mobile / datacenter / proxy. **Vérifier les noms de champs par un appel réel** avant d'écrire le schéma zod.
+   - **ipapi.is** : `https://api.ipapi.is/`. Mapper IP, pays, ville, fuseau, coordonnées, ASN et indicateurs mobile / datacenter / proxy. **Vérifier les noms de champs par un appel réel** avant d'écrire le schéma zod. Sans clé, l’API répond en format anonyme réduit (12 champs, ni code pays ni drapeaux mobile / datacenter) : dans ce cas, passer par ip-api.
    - Affichage : « France · Paris » (nom du pays en français, §20.3, + ville).
 4. **Type** :
    - `mobile` → « Mobile » ; `hosting` → « Datacenter » ; sinon « ISP » si c'est le type déclaré ; sinon « Résidentielle » (féminin dans la tuile, masculin ailleurs).

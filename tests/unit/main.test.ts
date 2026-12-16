@@ -5,6 +5,8 @@ import { describe, expect, it } from 'vitest'
 import { checkDnsbl } from '../../src/main/proxy/dnsbl'
 import { upstreamUrl } from '../../src/main/proxy/relay'
 import { detectType } from '../../src/main/proxy/tester'
+import { lookupIp } from '../../src/main/proxy/ipintel'
+import { MockAgent } from 'undici'
 import { emptyDb, loadDb, saveDbSync } from '../../src/main/store/db'
 import { writePrefs } from '../../src/main/engine/prefs'
 import { cmpVersion } from '../../src/main/engine/chrome'
@@ -96,6 +98,13 @@ describe('proxy', () => {
     expect(detectType({ hosting: true }, 'residential')).toBe('datacenter')
     expect(detectType({}, 'isp')).toBe('isp')
     expect(detectType({}, 'datacenter')).toBe('residential')
+  })
+  it('ipapi.is sans clé : repli sur ip-api (le format anonyme n’a ni code pays ni type)', async () => {
+    const agent = new MockAgent()
+    agent.disableNetConnect()
+    agent.get('http://ip-api.com').intercept({ path: (p) => p.startsWith('/json/'), method: 'GET' })
+      .reply(200, { status: 'success', query: '203.0.113.7', countryCode: 'fr', timezone: 'Europe/Paris', hosting: true })
+    expect(await lookupIp(agent, 'ipapi.is', undefined, AbortSignal.timeout(2000))).toMatchObject({ ip: '203.0.113.7', country: 'FR', hosting: true })
   })
   it('comparaison de versions Chrome', () => {
     expect(['131.0.6778.86', '131.0.6778.108', '99.0.1.1'].sort(cmpVersion)).toEqual(['99.0.1.1', '131.0.6778.86', '131.0.6778.108'])

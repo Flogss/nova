@@ -33,7 +33,7 @@ const IpApiZ = z.looseObject({
   hosting: z.boolean().optional(),
 })
 
-// Champs relevés sur une vraie réponse d'api.ipapi.is ; schéma permissif (le service peut en ajouter).
+// Format complet d'api.ipapi.is (avec clé), d'après sa doc développeur ; schéma permissif (le service peut en ajouter).
 const IpapiIsZ = z.looseObject({
   ip: z.string(),
   is_mobile: z.boolean().optional(),
@@ -56,8 +56,9 @@ const FIELDS = 'status,message,country,countryCode,city,lat,lon,timezone,isp,org
 
 /** Géolocalisation de l'IP de sortie, appelée À TRAVERS le relais (dispatcher). */
 export async function lookupIp(dispatcher: Dispatcher, provider: 'ip-api' | 'ipapi.is', apiKey: string | undefined, signal: AbortSignal): Promise<IpInfo> {
-  if (provider === 'ipapi.is') {
-    const url = `https://api.ipapi.is/${apiKey ? `?key=${encodeURIComponent(apiKey)}` : ''}`
+  // Sans clé, ipapi.is répond en format réduit (ni code pays ni drapeaux datacenter/mobile) : on passe alors par ip-api.
+  if (provider === 'ipapi.is' && apiKey) {
+    const url = `https://api.ipapi.is/?key=${encodeURIComponent(apiKey)}`
     const r = IpapiIsZ.parse(await (await fetch(url, { dispatcher, signal })).json())
     return {
       ip: r.ip,

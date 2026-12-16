@@ -102,7 +102,7 @@ export function SettingsView({ state, onImportProfile }: { state: AppState; onIm
         </Section>
 
         <Section title="Test de proxy">
-          <Row label="Service de géolocalisation IP" desc={s.ipIntel.provider === 'ip-api' ? 'ip-api.com — gratuit, usage non commercial.' : 'ipapi.is — détecte mieux les datacenters.'}>
+          <Row label="Service de géolocalisation IP" desc={s.ipIntel.provider === 'ip-api' ? 'ip-api.com — gratuit, usage non commercial.' : 'ipapi.is — détecte mieux les datacenters ; demande une clé API (sans clé, ip-api.com est utilisé).'}>
             <div className="w-[200px]">
               <Segmented
                 value={s.ipIntel.provider}
@@ -114,7 +114,7 @@ export function SettingsView({ state, onImportProfile }: { state: AppState; onIm
               />
             </div>
           </Row>
-          <Row label="Clé API (facultative)" desc="Facultative : quotas plus élevés chez le fournisseur.">
+          <Row label="Clé API" desc="Facultative pour ip-api.com (quotas plus élevés), indispensable pour ipapi.is.">
             <TextField value={s.ipIntel.apiKey ?? ''} secret onCommit={(apiKey) => void save({ ipIntel: { ...s.ipIntel, apiKey: apiKey || undefined } })} />
           </Row>
           <Row label="Seuil de latence" desc="Au-delà, le proxy est jugé lent (ms).">
