@@ -8,6 +8,9 @@ import { detectType } from '../../src/main/proxy/tester'
 import { emptyDb, loadDb, saveDbSync } from '../../src/main/store/db'
 import { writePrefs } from '../../src/main/engine/prefs'
 import { cmpVersion } from '../../src/main/engine/chrome'
+import { SITES, baseDomain } from '../../src/main/robot/sites'
+import { COUNTRY_CODES } from '../../src/shared/constants'
+import { normalizeDomain } from '../../src/shared/presets'
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'nova-test-'))
 
@@ -88,5 +91,25 @@ describe('proxy', () => {
   })
   it('comparaison de versions Chrome', () => {
     expect(['131.0.6778.86', '131.0.6778.108', '99.0.1.1'].sort(cmpVersion)).toEqual(['99.0.1.1', '131.0.6778.86', '131.0.6778.108'])
+  })
+})
+
+describe('robot : sites', () => {
+  it('listes par pays : tailles minimales, domaines valides, sans doublon', () => {
+    for (const c of COUNTRY_CODES) {
+      const list = SITES[c]
+      const min = ['FR', 'DE', 'GB', 'US', 'IT', 'ES'].includes(c) ? 40 : ['CA', 'CH', 'BE', 'NL'].includes(c) ? 25 : 20
+      expect(list.length, c).toBeGreaterThanOrEqual(min)
+      expect(new Set(list).size, c).toBe(list.length)
+      for (const d of list) expect(normalizeDomain(d), d).toBe(d)
+    }
+  })
+  it('domaine enregistrable', () => {
+    expect(baseDomain('www.lemonde.fr')).toBe('lemonde.fr')
+    expect(baseDomain('m.lemonde.fr')).toBe('lemonde.fr')
+    expect(baseDomain('news.bbc.co.uk')).toBe('bbc.co.uk')
+    expect(baseDomain('abcnews.go.com')).toBe('go.com')
+    expect(baseDomain('oesterreich.gv.at')).toBe('oesterreich.gv.at')
+    expect(baseDomain('192.168.1.10')).toBe('192.168.1.10')
   })
 })
