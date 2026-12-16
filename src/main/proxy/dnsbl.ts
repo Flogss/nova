@@ -18,7 +18,8 @@ export async function checkDnsbl(ip: string, resolve: Resolve4 = defaultResolve)
       try {
         const answers = await resolve(`${m[4]}.${m[3]}.${m[2]}.${m[1]}.${zone}`)
         if (answers.some((a) => a.startsWith('127.255.255.'))) return { zone, listed: null }
-        return { zone, listed: answers.some((a) => a.startsWith('127.')) }
+        // 127.0.0.10/11 = PBL de Spamhaus : plage résidentielle déclarée par le FAI, normale pour un proxy résidentiel.
+        return { zone, listed: answers.some((a) => a.startsWith('127.') && a !== '127.0.0.10' && a !== '127.0.0.11') }
       } catch (e) {
         const code = (e as NodeJS.ErrnoException).code
         return { zone, listed: code === 'ENOTFOUND' || code === 'ENODATA' ? false : null }

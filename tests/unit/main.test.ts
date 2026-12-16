@@ -31,6 +31,10 @@ describe('dnsbl', () => {
     expect(asked[0]).toBe('4.3.2.1.zen.spamhaus.org')
     expect(res.map((r) => r.listed)).toEqual([true, null, false, null])
   })
+  it('Spamhaus PBL (IP résidentielle) : non listée', async () => {
+    expect((await checkDnsbl('1.2.3.4', async () => ['127.0.0.10']))[0].listed).toBe(false)
+    expect((await checkDnsbl('1.2.3.4', async () => ['127.0.0.11', '127.0.0.4']))[0].listed).toBe(true)
+  })
   it('IPv6 : non vérifiable', async () => {
     const res = await checkDnsbl('2001:db8::1', async () => ['127.0.0.2'])
     expect(res.every((r) => r.listed === null)).toBe(true)
