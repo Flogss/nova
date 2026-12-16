@@ -60,6 +60,14 @@ npm run dist:win
 
 Les installeurs arrivent dans `dist/`. Sur Mac, electron-builder signe avec le certificat trouvé dans le trousseau ; à défaut, les builds Apple Silicon reçoivent une signature ad hoc. L'icône `resources/icon.png` se régénère avec `node scripts/make-icon.mjs`.
 
+## Installer et mettre à jour (Mac)
+
+```bash
+sh scripts/install-mac.sh
+```
+
+Construit l'app, la ferme proprement si elle tourne, copie la base dans `backups/<date>`, remplace `/Applications/Feur AntiDetect.app`, retire puis remet son icône dans le Dock au même endroit et la relance si elle était ouverte. Les profils et les données ne sont jamais touchés ; l'ancienne version reste dans un dossier temporaire (chemin affiché à la fin).
+
 ## Données
 
 Tout reste sur la machine, dans le dossier de l'application (`~/Library/Application Support/Feur AntiDetect` sur Mac, `%APPDATA%\Feur AntiDetect` sous Windows) :
