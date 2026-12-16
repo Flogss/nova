@@ -530,7 +530,7 @@ export function createCore(host: Host): Core {
       const cookies = await offline(p, (ctx) => ctx.cookies())
       const px = opts.includeProxy ? proxyOf(p) : undefined
       const m: Manifest = {
-        format: 'nova-profile', version: 1, exportedAt: nowIso(), app: `${APP_NAME} ${host.version}`,
+        format: 'feur-profile', version: 1, exportedAt: nowIso(), app: `${APP_NAME} ${host.version}`,
         profile: {
           name: p.name, color: p.color, targetSite: p.targetSite, presetId: p.presetId, country: p.country, timezone: p.timezone, locale: p.locale,
           languages: p.languages, geolocation: p.geolocation, auto: p.auto, fingerprint: p.fingerprint, visitedDomains: p.visitedDomains,

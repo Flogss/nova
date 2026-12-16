@@ -180,7 +180,7 @@ export const GroupPatchZ = z.object({ name: Name40.optional(), color: CardColorZ
 export const ExportOptsZ = z.object({ password: z.string().min(8).max(256), includeProxy: z.boolean() })
 export const ImportOptsZ = z.object({ password: z.string().min(1).max(256) })
 
-// ---------- Fichier de transfert .novaprofile ----------
+// ---------- Fichier de transfert .feurprofile ----------
 
 export const CookieZ = z.looseObject({
   name: z.string(),
@@ -194,7 +194,7 @@ export const CookieZ = z.looseObject({
 })
 
 export const ManifestZ = z.object({
-  format: z.literal('nova-profile'),
+  format: z.literal('feur-profile'),
   version: z.literal(1),
   exportedAt: z.string(),
   app: z.string(),

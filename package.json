@@ -1,9 +1,9 @@
 {
-  "name": "nova-antidetect",
-  "productName": "Nova AntiDetect",
+  "name": "feur-antidetect",
+  "productName": "Feur AntiDetect",
   "version": "1.0.0",
   "description": "Navigateur antidétection multi-profils.",
-  "author": "Nova",
+  "author": "Feur",
   "private": true,
   "main": "out/main/index.js",
   "scripts": {

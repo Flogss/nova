@@ -24,7 +24,7 @@ const cookies = { target: 100, generateOnCreate: false }
 
 describe('cœur', () => {
   it('mot de passe jamais exposé, proxy exclusif, persistance', async () => {
-    const { host } = fakeHost(mkdtempSync(join(tmpdir(), 'nova-core-')))
+    const { host } = fakeHost(mkdtempSync(join(tmpdir(), 'feur-core-')))
     const core = createCore(host)
     let id = ''
     try {
@@ -55,7 +55,7 @@ describe('cœur', () => {
   })
 
   it('import de proxys, suppression, groupes', async () => {
-    const { host } = fakeHost(mkdtempSync(join(tmpdir(), 'nova-core-')))
+    const { host } = fakeHost(mkdtempSync(join(tmpdir(), 'feur-core-')))
     const core = createCore(host)
     try {
       const r = await core.importProxies('203.0.113.1:8000\nnimporte quoi\nsocks5://u:p@203.0.113.2:1080', { protocol: 'http', type: 'residential', mode: 'static' })
@@ -76,7 +76,7 @@ describe('cœur', () => {
   })
 
   it('lancement refusé sans proxy, avec la correction proposée', { timeout: 10_000 }, async () => {
-    const { host, events } = fakeHost(mkdtempSync(join(tmpdir(), 'nova-core-')))
+    const { host, events } = fakeHost(mkdtempSync(join(tmpdir(), 'feur-core-')))
     const core = createCore(host)
     try {
       const p = await core.createProfile({ name: 'Sans proxy', cookies })

@@ -2,7 +2,7 @@ import { motion } from 'motion/react'
 import { BarChart3, Folder, Globe, Minus, Settings, Square, Users, X, type LucideIcon } from 'lucide-react'
 import type { AppState } from '../../shared/types'
 import { APP_NAME } from '../../shared/brand'
-import { LogoTile, NeonN, Wordmark, cx } from './ui'
+import { LogoTile, NeonF, Wordmark, cx } from './ui'
 
 export type View = 'dashboard' | 'profiles' | 'proxies' | 'groups' | 'settings'
 
@@ -21,7 +21,7 @@ export function TitleBar() {
   const macInset = isMac && !__WEB_DEMO__
   return (
     <div className={cx('drag h-9 shrink-0 flex items-center gap-2 bg-side border-b border-white/5 pr-3', macInset ? 'pl-[78px]' : 'pl-3.5')}>
-      <NeonN size={14} stroke={9} glow={false} />
+      <NeonF size={14} stroke={9} glow={false} />
       <span className="text-xs text-t3">{APP_NAME}</span>
       {__WEB_DEMO__ && (
         <div className="ml-auto flex items-center gap-5 text-t3 pr-1" aria-hidden>

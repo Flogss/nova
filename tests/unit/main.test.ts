@@ -16,7 +16,7 @@ import { BAD_FILE, decryptManifest, encryptManifest, readProfileFiles, writeProf
 import { COUNTRY_CODES } from '../../src/shared/constants'
 import { normalizeDomain } from '../../src/shared/presets'
 
-const tmp = () => mkdtempSync(join(tmpdir(), 'nova-test-'))
+const tmp = () => mkdtempSync(join(tmpdir(), 'feur-test-'))
 
 describe('dnsbl', () => {
   it('interroge les 4 zones avec l’IP inversée et interprète les réponses', async () => {
@@ -160,7 +160,7 @@ describe('robot : planificateur', () => {
 
 describe('transfert', () => {
   const manifest: Manifest = {
-    format: 'nova-profile', version: 1, exportedAt: '2026-12-16T00:00:00.000Z', app: 'Nova AntiDetect 1.0.0',
+    format: 'feur-profile', version: 1, exportedAt: '2026-12-16T00:00:00.000Z', app: 'Feur AntiDetect 1.0.0',
     profile: {
       name: 'Boutique', color: 'blue', country: 'FR', timezone: 'Europe/Paris', locale: 'fr-FR', languages: ['fr-FR', 'fr'], auto: true,
       fingerprint: { seed: 1, noise: true, os: 'macos', osLabel: 'macOS 27', browserMajor: 159, window: { width: 1200, height: 800 }, screen: { width: 1512, height: 982 } },
@@ -172,7 +172,7 @@ describe('transfert', () => {
 
   it('aller-retour chiffré ; mauvais mot de passe ou fichier altéré → même message', async () => {
     const buf = await encryptManifest(manifest, 'motdepasse-solide')
-    expect(buf.subarray(0, 6).toString()).toBe('NOVAP1')
+    expect(buf.subarray(0, 6).toString()).toBe('FEURP1')
     expect(await decryptManifest(buf, 'motdepasse-solide')).toEqual(manifest)
     await expect(decryptManifest(buf, 'mauvais-mot-de-passe')).rejects.toThrow(BAD_FILE)
     const tampered = Buffer.from(buf)

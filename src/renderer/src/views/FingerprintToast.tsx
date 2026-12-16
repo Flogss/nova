@@ -4,7 +4,7 @@ import { Check, Loader2, ShieldCheck, X } from 'lucide-react'
 import type { LeakStep } from '../../../shared/types'
 import { api } from '../api'
 import { startStore, useAppState } from '../store'
-import { NeonN, cx } from '../ui'
+import { NeonF, cx } from '../ui'
 
 const PLACEHOLDER: LeakStep[] = [
   { key: 'ip', label: 'Adresse IP', value: '', status: 'pending' },
@@ -41,7 +41,7 @@ export function FingerprintToast({ profileId }: { profileId: string }) {
           className="w-[300px] h-[236px] rounded-[14px] bg-[#151922] border border-white/8 p-3.5 flex flex-col select-none cursor-default"
         >
           <div className="flex items-center gap-2">
-            <NeonN size={18} stroke={8} />
+            <NeonF size={18} stroke={8} />
             <span className="text-[13px] font-[650]">Contrôle de l'empreinte</span>
           </div>
           <div className="mt-2.5 space-y-[7px]">

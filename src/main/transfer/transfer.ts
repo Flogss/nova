@@ -6,13 +6,13 @@ import type { Manifest } from '../../shared/types'
 import { ManifestZ } from '../../shared/schemas'
 
 export const BAD_FILE = 'Mot de passe incorrect ou fichier corrompu'
-const MAGIC = Buffer.from('NOVAP1')
+const MAGIC = Buffer.from('FEURP1')
 const HEADER = MAGIC.length + 16 + 12 + 16
 
 const deriveKey = (password: string, salt: Buffer) =>
   new Promise<Buffer>((resolve, reject) => scrypt(password, salt, 32, { N: 2 ** 15, r: 8, p: 1, maxmem: 64 * 2 ** 20 }, (e, k) => (e ? reject(e) : resolve(k))))
 
-/** « NOVAP1 » + sel (16) + IV (12) + tag (16) + AES-256-GCM(gzip(JSON)). */
+/** « FEURP1 » + sel (16) + IV (12) + tag (16) + AES-256-GCM(gzip(JSON)). */
 export async function encryptManifest(m: Manifest, password: string): Promise<Buffer> {
   const salt = randomBytes(16)
   const iv = randomBytes(12)

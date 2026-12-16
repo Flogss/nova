@@ -172,7 +172,7 @@ export function createMockApi(): Api {
     return structuredClone({
       profiles, proxies: proxies.map(pub), groups, settings, running, engine,
       license: { plan: settings.license.plan, used: profiles.length, max: settings.license.maxProfiles },
-      leaks, dataDir: 'C:\\Users\\demo\\AppData\\Roaming\\Nova AntiDetect', version: '1.0.0',
+      leaks, dataDir: 'C:\\Users\\demo\\AppData\\Roaming\\Feur AntiDetect', version: '1.0.0',
     })
   }
 
@@ -438,7 +438,7 @@ export function createMockApi(): Api {
       const p = mustProfile(id)
       if (running.includes(id)) throw new Error("Arrêtez le profil avant de l'exporter")
       await sleep(600)
-      return { path: `C:\\Users\\demo\\Documents\\${p.name}.novaprofile` }
+      return { path: `C:\\Users\\demo\\Documents\\${p.name}.feurprofile` }
     },
     async importProfile() {
       throw new Error("Import disponible dans l'application de bureau")

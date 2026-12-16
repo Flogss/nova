@@ -1,8 +1,9 @@
 import { useEffect } from 'react'
 import { motion } from 'motion/react'
 import { APP_SHORT, APP_SUFFIX, TAGLINE } from '../../../shared/brand'
+import { LOGO_PATH } from '../ui'
 
-/** Intro de 1,8 s (néon N, trait lumineux, mot-symbole, accroche). Un clic ou une touche la passe. */
+/** Intro de 1,8 s (néon F, trait lumineux, mot-symbole, accroche). Un clic ou une touche la passe. */
 export function Splash({ onDone }: { onDone: () => void }) {
   useEffect(() => {
     const t = setTimeout(onDone, 1800)
@@ -34,7 +35,7 @@ export function Splash({ onDone }: { onDone: () => void }) {
           transition={{ duration: 0.6, times: [0, 0.2, 0.35, 0.55, 0.75, 1] }}
           style={{ filter: 'drop-shadow(0 0 6px #FF3B1F) drop-shadow(0 0 22px rgba(255,59,31,0.6))' }}
         >
-          <path d="M20 84V16h15l30 43V16h15v68H65L35 41v43z" fill="none" stroke="#FF3B1F" strokeWidth={3} strokeLinejoin="round" />
+          <path d={LOGO_PATH} fill="none" stroke="#FF3B1F" strokeWidth={3} strokeLinejoin="round" />
         </motion.svg>
         <motion.div
           className="h-px mt-5"

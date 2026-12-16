@@ -178,7 +178,10 @@ export function Flag({ code, className }: { code?: string; className?: string })
   )
 }
 
-export function NeonN({ size = 16, stroke = 7, glow = true, className }: { size?: number; stroke?: number; glow?: boolean; className?: string }) {
+/** Contour de la lettre F du logo (viewBox 0 0 100 100). */
+export const LOGO_PATH = 'M25 84V16h53v14H40v15h28v14H40v25z'
+
+export function NeonF({ size = 16, stroke = 7, glow = true, className }: { size?: number; stroke?: number; glow?: boolean; className?: string }) {
   return (
     <svg
       viewBox="0 0 100 100"
@@ -188,7 +191,7 @@ export function NeonN({ size = 16, stroke = 7, glow = true, className }: { size?
       aria-hidden
       style={glow ? { filter: 'drop-shadow(0 0 3px #FF3B1F) drop-shadow(0 0 10px rgba(255,59,31,.6))' } : undefined}
     >
-      <path d="M20 84V16h15l30 43V16h15v68H65L35 41v43z" fill="none" stroke="#FF3B1F" strokeWidth={stroke} strokeLinejoin="round" />
+      <path d={LOGO_PATH} fill="none" stroke="#FF3B1F" strokeWidth={stroke} strokeLinejoin="round" />
     </svg>
   )
 }
@@ -199,7 +202,7 @@ export function LogoTile({ size = 28 }: { size?: number }) {
       className="grid place-items-center rounded-lg shrink-0"
       style={{ width: size, height: size, background: '#2A0E0A', boxShadow: 'inset 0 0 0 1px rgba(255,59,31,.25)', borderRadius: size * 0.29 }}
     >
-      <NeonN size={size * 0.64} stroke={8} />
+      <NeonF size={size * 0.64} stroke={8} />
     </div>
   )
 }

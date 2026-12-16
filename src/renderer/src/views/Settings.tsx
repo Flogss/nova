@@ -128,7 +128,7 @@ export function SettingsView({ state, onImportProfile }: { state: AppState; onIm
               Ouvrir
             </Button>
           </Row>
-          <Row label="Importer un profil" desc="Fichier .novaprofile chiffré, exporté depuis une autre machine.">
+          <Row label="Importer un profil" desc="Fichier .feurprofile chiffré, exporté depuis une autre machine.">
             <Button size="sm" icon={Download} onClick={onImportProfile}>
               Importer…
             </Button>

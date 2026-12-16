@@ -18,8 +18,8 @@ export function rendererPlugins(): PluginOption[] {
     react(),
     tailwindcss(),
     {
-      name: 'nova-csp',
-      transformIndexHtml: { order: 'pre', handler: (html, ctx) => html.replace('%NOVA_CSP%', csp(Boolean(ctx.server))) },
+      name: 'feur-csp',
+      transformIndexHtml: { order: 'pre', handler: (html, ctx) => html.replace('%FEUR_CSP%', csp(Boolean(ctx.server))) },
     },
   ]
 }

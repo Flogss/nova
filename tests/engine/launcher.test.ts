@@ -13,7 +13,7 @@ import type { Profile } from '../../src/shared/types'
 const engine = detectChrome()
 const PAGE = `<!doctype html><canvas id="c" width="220" height="60"></canvas><script>
 const x = document.getElementById('c').getContext('2d')
-x.fillStyle = '#f60'; x.fillRect(10, 5, 120, 40); x.fillStyle = '#069'; x.font = '18px Arial'; x.fillText('Nova ✓ 123', 4, 30)
+x.fillStyle = '#f60'; x.fillRect(10, 5, 120, 40); x.fillStyle = '#069'; x.font = '18px Arial'; x.fillText('Feur ✓ 123', 4, 30)
 </script>`
 
 let server: Server
@@ -32,7 +32,7 @@ const profile = (seed: number, noise = true) =>
   }) as unknown as Profile
 
 async function run(p: Profile) {
-  const ctx = await openContext({ executablePath: engine.path!, userDataDir: mkdtempSync(join(tmpdir(), 'nova-engine-')), profile: p, position: { x: 60, y: 60 } })
+  const ctx = await openContext({ executablePath: engine.path!, userDataDir: mkdtempSync(join(tmpdir(), 'feur-engine-')), profile: p, position: { x: 60, y: 60 } })
   try {
     await ctx.route('https://api.ipify.org/**', (r) => r.fulfill({ json: { ip: '203.0.113.7' } }))
     const page = ctx.pages()[0] ?? (await ctx.newPage())

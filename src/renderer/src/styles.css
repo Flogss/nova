@@ -92,7 +92,7 @@ html.toast-window body {
   background: linear-gradient(180deg, #0e121a 0%, #0b0e14 100%);
 }
 
-@keyframes nova-pulse {
+@keyframes feur-pulse {
   0%,
   100% {
     opacity: 1;
@@ -102,7 +102,7 @@ html.toast-window body {
   }
 }
 .pulse-dot {
-  animation: nova-pulse 1.2s ease-in-out infinite;
+  animation: feur-pulse 1.2s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -1,4 +1,4 @@
-# PROMPT DE DÉVELOPPEMENT — « Nova AntiDetect »
+# PROMPT DE DÉVELOPPEMENT — « Feur AntiDetect »
 ## Navigateur antidétection multi-profils — reproduction fonctionnelle de la démo vidéo « N-AntiDetect »
 
 > **Document maître.** C'est à la fois le cahier des charges, la spécification UI au pixel près et le plan d'exécution.
@@ -25,8 +25,8 @@ Règles non négociables :
 
 ## 1. Vision produit
 
-- **Nom de travail : Nova AntiDetect.** Tout est centralisé dans `src/shared/brand.ts` (`APP_NAME = "Nova AntiDetect"`, `APP_SHORT = "Nova"`, `APP_LETTER = "N"`, `TAGLINE`, `SIGNATURE`). On **ne reprend pas** la marque « N-AntiDetect » ni son logo exact (marque d'un tiers) : on garde le style (lettre en néon rouge), pas l'identité.
-- Mot-symbole : « **Nova** » en rouge `--brand` + « AntiDetect » en blanc, gras.
+- **Nom de travail : Feur AntiDetect.** Tout est centralisé dans `src/shared/brand.ts` (`APP_NAME = "Feur AntiDetect"`, `APP_SHORT = "Feur"`, `APP_LETTER = "F"`, `TAGLINE`, `SIGNATURE`). On **ne reprend pas** la marque « N-AntiDetect » ni son logo exact (marque d'un tiers) : on garde le style (lettre en néon rouge), pas l'identité.
+- Mot-symbole : « **Feur** » en rouge `--brand` + « AntiDetect » en blanc, gras.
 - Accroche : « Le navigateur antidétection multi-profils. » — Signature : « Chaque profil est quelqu'un d'autre. »
 
 ### Les 8 piliers (description officielle → où c'est spécifié)
@@ -129,7 +129,7 @@ Les sous-titres en bas de la vidéo (« Créer un profil, en temps réel. », «
 ├─ vite.web.config.ts         ← renderer seul + API simulée (npm run dev:web)
 ├─ electron-builder.yml
 ├─ tsconfig.json / tsconfig.node.json / tsconfig.web.json
-├─ resources/                 ← icon.png 1024×1024 (N néon), icon.icns/.ico générés
+├─ resources/                 ← icon.png 1024×1024 (F néon), icon.icns/.ico générés
 ├─ src/
 │  ├─ shared/                 ← code pur, importable par main ET renderer
 │  │  ├─ brand.ts  types.ts  schemas.ts  countries.ts  presets.ts
@@ -175,7 +175,7 @@ Les sous-titres en bas de la vidéo (« Créer un profil, en temps réel. », «
 - 1280×800 par défaut, minimum 1100×700. `backgroundColor: '#0B0E14'`, `show: false`, puis `show()` sur `ready-to-show`.
 - **Windows** : `titleBarStyle: 'hidden'` + `titleBarOverlay: { color: '#0B0E14', symbolColor: '#8A909C', height: 36 }` → vrais boutons Windows (—, ☐, ✕) à droite, comme dans la vidéo.
 - **macOS** : `titleBarStyle: 'hiddenInset'`, feux tricolores à gauche. La barre de titre maison décale son contenu de 78 px.
-- Barre de titre maison : 36 px de haut, zone déplaçable (`-webkit-app-region: drag`). Mini-logo N (16 px) + « Nova AntiDetect » en 12 px, couleur `--text-3`.
+- Barre de titre maison : 36 px de haut, zone déplaçable (`-webkit-app-region: drag`). Mini-logo F (16 px) + « Feur AntiDetect » en 12 px, couleur `--text-3`.
 
 ---
 
@@ -448,7 +448,7 @@ Tableau de bord `BarChart3` · Profils `Users` · Proxys `Globe` · Groupes `Fol
 ### 7.1 Coque (shell)
 
 **Barre latérale (220 px, `--bg-sidebar`, bordure droite `--border`) :**
-- En haut : logo (carré 28 px, rayon 8, fond `#2A0E0A`, « N » en contour néon rouge) + mot-symbole « **Nova** AntiDetect ».
+- En haut : logo (carré 28 px, rayon 8, fond `#2A0E0A`, « F » en contour néon rouge) + mot-symbole « **Feur** AntiDetect ».
 - Navigation, éléments de 36 px de haut, rayon 10, icône 16 px + libellé 13 px / 500 :
   « Tableau de bord », « Profils », « Proxys », « Groupes », « Réglages ».
   - Actif : fond `rgba(255,255,255,0.06)`, icône `--brand`, texte blanc.
@@ -466,7 +466,7 @@ Tableau de bord `BarChart3` · Profils `Users` · Proxys `Globe` · Groupes `Fol
   - bouton de marque « + Nouveau profil » (34 px de haut). Il est désactivé, avec l'info-bulle « Limite de la licence atteinte », quand utilisé ≥ max.
 - Si un filtre de groupe est actif : puce « Groupe : Amazon ✕ » sous le titre.
 - **Grille** : `grid-template-columns: repeat(auto-fill, minmax(232px, 1fr))`, espacement 14 px, ordre de création (le nouveau profil arrive en dernier). `content-visibility: auto` sur chaque carte.
-- **État vide** : petit N néon, « Aucun profil pour l'instant », « Créez votre premier profil : ça prend moins de 20 secondes. », bouton « Créer un profil ».
+- **État vide** : petit F néon, « Aucun profil pour l'instant », « Créez votre premier profil : ça prend moins de 20 secondes. », bouton « Créer un profil ».
 
 **Anatomie d'une carte** (≈ 232 × 205 px, fond `--bg-card`, rayon 16, bordure `--border`, ombre de carte) :
 
@@ -593,7 +593,7 @@ Tableau de bord `BarChart3` · Profils `Users` · Proxys `Globe` · Groupes `Fol
 - Elle charge le renderer avec `?view=toast&profile=<id>` : on réutilise le même bundle, pas de deuxième point d'entrée.
 - **Pourquoi pas dans la page ?** Tout ce qu'on injecte dans le DOM d'un site est détectable par ce site.
 - Contenu : carte fond `#151922`, rayon 14, ombre.
-  - En-tête : logo N 18 px + « Contrôle de l'empreinte » (13 px / 650).
+  - En-tête : logo F 18 px + « Contrôle de l'empreinte » (13 px / 650).
   - 5 lignes (11 px ; libellé `--text-3`, valeur blanche 600, `Check` vert à droite), cochées au fur et à mesure des contrôles réels (§8.7) :
 
     | Libellé | Valeur |
@@ -687,9 +687,9 @@ Surtitre « Espace de travail », titre « Réglages ». Sections en cartes ; ch
 
 Au démarrage, plein écran de l'app, fond `--bg-0`, **1,8 s au total** :
 1. Halo radial `rgba(255,59,31,0.18)` → transparent derrière la lettre.
-2. « N » en SVG (contour seul, trait `--brand` de 3 px, `drop-shadow(0 0 6px #FF3B1F) drop-shadow(0 0 22px rgba(255,59,31,0.6))`). Allumage néon : opacité `[0, 1, 0.3, 1, 0.6, 1]` sur 600 ms.
-3. Ligne lumineuse sous le N : 1 px, dégradé transparent → `rgba(255,90,60,0.6)` → transparent, largeur 0 → 420 px.
-4. Mot-symbole « **Nova** AntiDetect » lettre par lettre (40 ms par lettre, entrée floue → nette).
+2. « F » en SVG (contour seul, trait `--brand` de 3 px, `drop-shadow(0 0 6px #FF3B1F) drop-shadow(0 0 22px rgba(255,59,31,0.6))`). Allumage néon : opacité `[0, 1, 0.3, 1, 0.6, 1]` sur 600 ms.
+3. Ligne lumineuse sous le F : 1 px, dégradé transparent → `rgba(255,90,60,0.6)` → transparent, largeur 0 → 420 px.
+4. Mot-symbole « **Feur** AntiDetect » lettre par lettre (40 ms par lettre, entrée floue → nette).
 5. Accroche « Le navigateur antidétection multi-profils. » mot par mot (80 ms de décalage).
 6. Fondu enchaîné vers l'app.
 
@@ -1006,14 +1006,14 @@ Tout est vert → lancement (§8.5), puis contrôles après lancement (§8.7) et
 
 ## 14. Transfert de profils (`src/main/transfer/`)
 
-**Fichier `.novaprofile`** : `"NOVAP1"` (6 octets) + sel (16) + IV (12) + tag (16) + texte chiffré.
+**Fichier `.feurprofile`** : `"FEURP1"` (6 octets) + sel (16) + IV (12) + tag (16) + texte chiffré.
 - Chiffrement AES-256-GCM. Clé = `scrypt(motDePasse, sel, 32, { N: 2**15, r: 8, p: 1 })`.
 - Contenu = `gzip(JSON du manifeste)`.
 
 **Manifeste** (validé par zod à l'import) :
 
 ```ts
-{ format: 'nova-profile', version: 1, exportedAt, app: `${APP_NAME} ${version}`,
+{ format: 'feur-profile', version: 1, exportedAt, app: `${APP_NAME} ${version}`,
   profile: { name, color, targetSite, presetId, country, timezone, locale, languages, geolocation, auto,
              fingerprint, cookies: { target, count }, warmup: { sessions, lastAt }, visitedDomains, createdAt },
   proxy?: { protocol, host, port, username, password, type, mode, rotationUrl, label },   // seulement si « Inclure le proxy »
@@ -1026,7 +1026,7 @@ Tout est vert → lancement (§8.5), puis contrôles après lancement (§8.7) et
 2. Ouverture du contexte réduit avec son relais, **sans aucune navigation** → `ctx.storageState()` (cookies + localStorage) → fermeture.
 3. Copie de `Default/History` et `Default/Bookmarks` s'ils existent.
 4. Modale « Exporter le profil » : mot de passe (8 caractères min, saisi deux fois) + case « Inclure le proxy (identifiants compris) ».
-5. Boîte d'enregistrement, nom par défaut `{nom}.novaprofile`.
+5. Boîte d'enregistrement, nom par défaut `{nom}.feurprofile`.
 
 **Import :**
 1. Boîte d'ouverture → mot de passe. Erreur : « Mot de passe incorrect ou fichier corrompu ».
@@ -1122,7 +1122,7 @@ Tout est vert → lancement (§8.5), puis contrôles après lancement (§8.7) et
 | **P2 — Données et proxys réels** | `db.ts` (atomique, migrations, récupération), `secrets.ts`, IPC complet + diffusion de l'état ; parsing et import des proxys ; relais ; testeur (vitesse, service d'IP, type, DNSBL, verdict) ; CRUD profils / groupes / réglages ; `resolveSite` ; licence. | Tests unitaires (parse, dnsbl, db) verts ; test d'intégration du testeur contre un proxy-chain `Server` local ; l'UI Electron fonctionne sur de vraies données. |
 | **P3 — Moteur navigateur** | `chrome.ts`, `prefs.ts`, `launcher.ts` (Patchright), `noise.js`, `checks.ts` (en flux), contrôles après lancement + toast natif, sessions, arrêt, premier plan, crash, fermeture propre. | `npm run test:engine` vert (§18.2 hors robot et transfert) ; lancement réel d'un profil depuis l'app. |
 | **P4 — Robot, réchauffement, score, tableau de bord** | `sites.ts`, `consent.ts`, `robot.ts` (accéléré/normal, annulation), `scheduler.ts`, score réel branché partout, `stats.ts` + Tableau de bord réel. | Test robot local vert ; progression en direct sur la carte ; KPI et histogramme justes. |
-| **P5 — Transfert, finitions, packaging** | Export / import chiffrés + modales ; Réglages complets ; menus contextuels ; états vides ; toasts ; splash ; icônes (`resources/icon.png` 1024 px généré depuis le SVG du N) ; `electron-builder.yml` (mac dmg/zip arm64+x64, win nsis x64) ; README (installation, scripts, limites V1). | Test de transfert vert ; `npm run build` OK ; `npm run dist:mac` produit une app qui démarre. |
+| **P5 — Transfert, finitions, packaging** | Export / import chiffrés + modales ; Réglages complets ; menus contextuels ; états vides ; toasts ; splash ; icônes (`resources/icon.png` 1024 px généré depuis le SVG du F) ; `electron-builder.yml` (mac dmg/zip arm64+x64, win nsis x64) ; README (installation, scripts, limites V1). | Test de transfert vert ; `npm run build` OK ; `npm run dist:mac` produit une app qui démarre. |
 
 **Scripts `package.json`** :
 `dev` (electron-vite dev) · `dev:web` (vite --config vite.web.config.ts) · `build` · `typecheck` (tsc --noEmit sur node + web) · `test` (vitest run tests/unit) · `test:engine` (vitest run tests/engine) · `dist:mac` · `dist:win`.
@@ -1135,7 +1135,7 @@ Tout est vert → lancement (§8.5), puis contrôles après lancement (§8.7) et
 
 | Où | Textes |
 |---|---|
-| Coque | « Nova AntiDetect » · « Tableau de bord » · « Profils » · « Proxys » · « Groupes » · « Réglages » · « Licence Pro » · « 48 / 100 » |
+| Coque | « Feur AntiDetect » · « Tableau de bord » · « Profils » · « Proxys » · « Groupes » · « Réglages » · « Licence Pro » · « 48 / 100 » |
 | Profils | « Espace de travail » · « Profils » · « Rechercher un profil » · « Nouveau profil » · « Lancé » · « Prêt » · « Réchauffement… » · « Erreur » · « Cookies 13/300 » · « ACCÉLÉRÉ » · « Windows 11 · Chrome 150 » · « Lancer » · « Aucun proxy » · « Aucun profil pour l'instant » · « Créez votre premier profil : ça prend moins de 20 secondes. » · « Créer un profil » |
 | Nouveau profil | « Nouveau profil » · « Nom du profil » · « ex. Boutique FR 02 » · « Site cible » · « ex. amazon.fr, vinted.fr… » · « Réglé automatiquement pour amazon.fr » · « IP en France exigée » · « Proxy dédié, jamais partagé » · « Fuseau, langue, écran : automatiques » · « Proxy » · « Choisir un proxy… » · « Résidentiel · Paris » · « FR · fixe » · « Test du proxy » · « Pays » · « Type » · « Vitesse » · « Listes noires » · « France · Paris » · « Résidentielle » · « 84 ms » · « 0 / 4 » · « Proxy sain » · « Proxy à risque » · « Proxy injoignable » · « Générer des cookies » · « Visites réelles à la création » · « Annuler » · « Créer le profil » · « Modifier le profil » · « Enregistrer » · « Groupe » · « Aucun proxy libre » · « + Ajouter un proxy… » |
 | Score | « Score de confiance » · « Amazon FR 01 · ce qu'un site anti-fraude peut juger » · « FAIBLE » · « MOYEN » · « BON » · « EXCELLENT » · « Empreinte sans fuite » · « Qualité du proxy » · « IP stable » · « Historique et cookies » · « Ancienneté » · « Réglages cohérents » · « Corriger » · « Lancer » |
