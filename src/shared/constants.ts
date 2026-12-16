@@ -18,7 +18,7 @@ export const DEFAULT_SETTINGS: Settings = {
 }
 
 /** Listes noires DNS interrogées par le test de proxy (tuile « Listes noires »). */
-export const DNSBL_ZONES = ['zen.spamhaus.org', 'bl.spamcop.net', 'dnsbl.dronebl.org', 'psbl.surriel.com'] as const
+export const DNSBL_ZONES = ['zen.spamhaus.org', 'bl.spamcop.net', 'dnsbl.dronebl.org', 'dnsbl-1.uceprotect.net'] as const
 
 /** Un test de proxy plus récent que ça est réutilisé (vérification avant lancement, contrôles). */
 export const PROXY_TEST_TTL_MS = 10 * 60 * 1000
