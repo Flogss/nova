@@ -10,6 +10,8 @@ import { writePrefs } from '../../src/main/engine/prefs'
 import { cmpVersion } from '../../src/main/engine/chrome'
 import { SITES, baseDomain } from '../../src/main/robot/sites'
 import { CONSENT_TEXT } from '../../src/main/robot/consent'
+import { hourIn, inWindow, pickWarmups } from '../../src/main/robot/scheduler'
+import type { Profile } from '../../src/shared/types'
 import { COUNTRY_CODES } from '../../src/shared/constants'
 import { normalizeDomain } from '../../src/shared/presets'
 
@@ -119,5 +121,34 @@ describe('robot : consentement', () => {
   it('texte exact des boutons, apostrophes droites ou typographiques', () => {
     for (const t of ['Tout accepter', '  ACCEPTER ', "J'accepte", 'J’accepte', 'Alle akzeptieren']) expect(CONSENT_TEXT.test(t), t).toBe(true)
     for (const t of ['Accepter les cookies essentiels', 'Refuser', 'Personnaliser']) expect(CONSENT_TEXT.test(t), t).toBe(false)
+  })
+})
+
+describe('robot : planificateur', () => {
+  const now = new Date('2026-12-16T10:00:00Z') // 11 h à Paris, 5 h à New York
+  const H = 3_600_000
+  const mk = (id: string, hoursAgo: number, extra: Partial<Profile> = {}) =>
+    ({
+      id, status: 'ready', timezone: 'Europe/Paris', createdAt: new Date(now.getTime() - 900 * H).toISOString(),
+      fingerprint: { seed: 1 }, warmup: { enabled: true, sessions: 1, lastAt: new Date(now.getTime() - hoursAgo * H).toISOString() }, ...extra,
+    }) as unknown as Profile
+  const w = { enabled: true, intervalHours: 24, windowStart: 9, windowEnd: 22, maxParallel: 2 }
+
+  it('fenêtre horaire, y compris à cheval sur minuit', () => {
+    expect(hourIn('Europe/Paris', now)).toBe(11)
+    expect(inWindow(11, 9, 22)).toBe(true)
+    expect(inWindow(22, 9, 22)).toBe(false)
+    expect(inWindow(23, 22, 6)).toBe(true)
+    expect(inWindow(12, 22, 6)).toBe(false)
+  })
+  it('éligibilité, ordre du plus ancien, places libres', () => {
+    const ps = [
+      mk('recent', 10), mk('ancien', 100), mk('moyen', 40), mk('lance', 100), mk('nuit-ny', 100, { timezone: 'America/New_York' }),
+      mk('off', 100, { warmup: { enabled: false, sessions: 0 } } as Partial<Profile>), mk('occupe', 100, { status: 'warming' }),
+    ]
+    expect(pickWarmups(ps, w, 0, (id) => id === 'lance', now).map((p) => p.id)).toEqual(['ancien', 'moyen'])
+    expect(pickWarmups(ps, w, 1, () => false, now).map((p) => p.id)).toEqual(['ancien'])
+    expect(pickWarmups(ps, w, 2, () => false, now)).toEqual([])
+    expect(pickWarmups(ps, { ...w, enabled: false }, 0, () => false, now)).toEqual([])
   })
 })
