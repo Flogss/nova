@@ -1,0 +1,722 @@
+import { randomUUID } from 'node:crypto'
+import { readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { fetch } from 'undici'
+import type { BrowserContext, Page } from 'patchright'
+import type {
+  Api, AppEvent, AppState, EngineInfo, FixAction, Group, LaunchCheck, Manifest, Profile, Proxy, ProxyInput, ProxyTestResult, ProxyType,
+  PublicProxy, Session, Size,
+} from '../shared/types'
+import { APP_NAME, FILE_EXT } from '../shared/brand'
+import { PROXY_TEST_TTL_MS } from '../shared/constants'
+import { countryFromLocale, countryName, ipPhrase } from '../shared/countries'
+import { colorForIndex, initialsOf } from '../shared/derive'
+import { resolveSite } from '../shared/presets'
+import { applyProfilePatch, autoSettings, expectedChecks, makeProfile } from '../shared/profile'
+import { parseProxyList } from '../shared/proxyparse'
+import { uniqueSeed } from '../shared/random'
+import { ProxyInputZ } from '../shared/schemas'
+import { computeScore } from '../shared/score'
+import { computeDashboard } from '../shared/stats'
+import { detectChrome } from './engine/chrome'
+import { evaluateLeaks, probePage } from './engine/checks'
+import { minimizeWindow, openContext } from './engine/launcher'
+import { openRelay, type Relay, type Upstream } from './proxy/relay'
+import { runProxyTest } from './proxy/tester'
+import { runRobot } from './robot/robot'
+import { pickWarmups, startScheduler } from './robot/scheduler'
+import { baseDomain } from './robot/sites'
+import { createSaver, loadDb } from './store/db'
+import { decryptManifest, encryptManifest, readProfileFiles, writeProfileFiles } from './transfer/transfer'
+
+export interface Bounds { x: number; y: number; width: number; height: number }
+export interface MenuItem { label?: string; click?: () => void; enabled?: boolean; separator?: boolean }
+
+/** Tout ce qui dépend d'Electron, fourni par index.ts : le cœur reste testable sous Node. */
+export interface Host {
+  dataDir: string
+  version: string
+  seal(plain: string): string
+  unseal(sealed?: string): string | undefined
+  display(): { screen: Size; workArea: Size }
+  pushState(s: AppState): void
+  pushEvent(e: AppEvent): void
+  showToast(profileId: string, bounds: Bounds): void
+  closeToast(profileId: string): void
+  saveFile(defaultName: string): Promise<string | undefined>
+  openFile(): Promise<string | undefined>
+  chooseChrome(): Promise<string | undefined>
+  openPath(path: string): void
+  openUrl(url: string): void
+  popupMenu(items: MenuItem[]): void
+}
+
+export type Core = Omit<Api, 'onState' | 'onEvent'> & { shutdown(): Promise<void> }
+
+type Kind = 'manual' | 'warmup' | 'generation' | 'transfer'
+interface Runtime { kind: Kind; index: number; ctx?: BrowserContext; relay?: Relay; abort?: AbortController; done?: Promise<void>; timer?: NodeJS.Timeout }
+
+// Proxy injoignable : export et import ouvrent Chrome sans aucun trafic réseau.
+const BLACKHOLE = 'http://127.0.0.1:9'
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+const nowIso = () => new Date().toISOString()
+const msg = (e: unknown) => (e instanceof Error ? e.message : String(e)).split('\n')[0]
+
+export function createCore(host: Host): Core {
+  const dbFile = join(host.dataDir, 'data', 'db.json')
+  const { db, corrupt } = loadDb(dbFile)
+  const saver = createSaver(dbFile, () => db)
+  let engine: EngineInfo = detectChrome(db.settings.chromePath)
+  let notice = corrupt ? `Base de données illisible : copie conservée (${corrupt}), nouvelle base créée.` : undefined
+  const runtimes = new Map<string, Runtime>()
+  const leaks: AppState['leaks'] = {}
+
+  // ---------- accès ----------
+
+  const profileDir = (id: string) => join(host.dataDir, 'profiles', id, 'chrome')
+  const profile = (id: string) => {
+    const p = db.profiles.find((x) => x.id === id)
+    if (!p) throw new Error('Profil introuvable')
+    return p
+  }
+  const proxy = (id: string) => {
+    const x = db.proxies.find((p) => p.id === id)
+    if (!x) throw new Error('Proxy introuvable')
+    return x
+  }
+  const alive = (p: Profile) => db.profiles.includes(p)
+  const proxyOf = (p: Profile) => db.proxies.find((x) => x.id === p.proxyId)
+  const owner = (proxyId: string) => db.profiles.find((p) => p.proxyId === proxyId)
+  const seeds = () => db.profiles.map((p) => p.fingerprint.seed)
+  const seedUnique = (p: Profile) => db.profiles.filter((x) => x.fingerprint.seed === p.fingerprint.seed).length === 1
+  const running = () => [...runtimes].filter(([, r]) => r.kind === 'manual').map(([id]) => id)
+  const robotsActive = () => [...runtimes.values()].filter((r) => r.kind === 'warmup' || r.kind === 'generation').length
+  const requiredCountry = (p?: Profile) => (p?.targetSite ? resolveSite(p.targetSite)?.country : undefined)
+  const upstream = (x: Proxy): Upstream => ({ protocol: x.protocol, host: x.host, port: x.port, username: x.username, password: host.unseal(x.passwordEnc) })
+  const assertFreeProxy = (proxyId: string | null | undefined, profileId?: string) => {
+    if (!proxyId) return
+    proxy(proxyId)
+    const o = owner(proxyId)
+    if (o && o.id !== profileId) throw new Error('Ce proxy est déjà attribué à un autre profil')
+  }
+  const assertChrome = () => {
+    if (!engine.found || !engine.path) throw new Error('Google Chrome est introuvable : installez-le ou indiquez son chemin dans les réglages.')
+    return engine.path
+  }
+
+  // ---------- état poussé vers l'interface ----------
+
+  const pub = (x: Proxy): PublicProxy => {
+    const { passwordEnc, ...rest } = x
+    return { ...rest, hasPassword: !!passwordEnc, assignedProfileId: owner(x.id)?.id }
+  }
+  const scoreOf = (p: Profile) => computeScore(p, proxyOf(p), { seedUnique: seedUnique(p), installedMajor: engine.major })
+  function snapshot(): AppState {
+    for (const p of db.profiles) p.score = scoreOf(p).total
+    return structuredClone({
+      profiles: db.profiles, proxies: db.proxies.map(pub), groups: db.groups, settings: db.settings, running: running(), engine,
+      license: { plan: db.settings.license.plan, used: db.profiles.length, max: db.settings.license.maxProfiles },
+      leaks, dataDir: host.dataDir, version: host.version,
+    })
+  }
+  let pushTimer: NodeJS.Timeout | undefined
+  const push = () => {
+    saver.schedule()
+    pushTimer ??= setTimeout(() => {
+      pushTimer = undefined
+      host.pushState(snapshot())
+    }, 100)
+  }
+  const emit = (e: AppEvent) => host.pushEvent(e)
+  const toast = (level: 'success' | 'info' | 'error', message: string) => emit({ type: 'toast', level, message })
+
+  // ---------- proxys ----------
+
+  const test = (u: Upstream, type: ProxyType, eventId: string, required?: string) =>
+    runProxyTest(u, type, {
+      provider: db.settings.ipIntel.provider, apiKey: db.settings.ipIntel.apiKey, latencyWarnMs: db.settings.latencyWarnMs, requiredCountry: required,
+      emit: (step, status, value) => emit({ type: 'proxy-test-step', proxyId: eventId, step, status, value }),
+    })
+
+  async function testStored(x: Proxy): Promise<ProxyTestResult> {
+    const r = await test(upstream(x), x.type, x.id, requiredCountry(owner(x.id)))
+    if (db.proxies.includes(x)) {
+      x.lastTest = r
+      if (r.exitIp) x.ipHistory = [...x.ipHistory, { ip: r.exitIp, at: r.at }].slice(-10)
+      push()
+    }
+    return r
+  }
+
+  function addProxyRaw(input: ProxyInput): Proxy {
+    const x: Proxy = {
+      id: randomUUID(), protocol: input.protocol, host: input.host, port: input.port, username: input.username || undefined,
+      passwordEnc: input.username && input.password ? host.seal(input.password) : undefined, type: input.type, mode: input.mode,
+      rotationUrl: input.rotationUrl || undefined, label: input.label || undefined, ipHistory: [], createdAt: nowIso(),
+    }
+    db.proxies.push(x)
+    return x
+  }
+
+  // ---------- lancement ----------
+
+  /** Fenêtres en cascade à partir de (80, 60) ; la position sert aussi à placer le toast. */
+  function cascade() {
+    const used = new Set([...runtimes.values()].filter((r) => r.kind === 'manual').map((r) => r.index))
+    let index = 0
+    while (used.has(index)) index++
+    const k = index % 8
+    return { x: 80 + 32 * k, y: 60 + 32 * k, index }
+  }
+
+  async function preChecks(p: Profile) {
+    const px = proxyOf(p)
+    const checks = expectedChecks(p, px, engine)
+    const send = (c: LaunchCheck) => emit({ type: 'launch-check', id: p.id, check: { ...c } })
+    let t = px?.lastTest
+    for (const c of checks) {
+      const started = Date.now()
+      c.status = 'running'
+      send(c)
+      const fail = (detail: string, fix?: FixAction) => {
+        Object.assign(c, { status: 'fail', detail, fix })
+        send(c)
+        return { ok: false as const, checks }
+      }
+      if (c.key === 'browser' && !engine.found) return fail('Google Chrome est introuvable : installez-le ou indiquez son chemin dans les réglages.')
+      if (c.key === 'fingerprint' && p.fingerprint.noise && !seedUnique(p)) return fail("Empreinte identique à celle d'un autre profil.", 'regenerateFingerprint')
+      if (c.key === 'proxy') {
+        if (!px) return fail('Aucun proxy attribué à ce profil.', 'changeProxy')
+        if (!t?.ok || Date.now() - Date.parse(t.at) > PROXY_TEST_TTL_MS) t = await testStored(px)
+        if (!t.ok) return fail('Proxy injoignable.', 'changeProxy')
+        if (t.blacklists.some((b) => b.listed)) return fail('IP du proxy en liste noire.', 'changeProxy')
+        c.value = expectedChecks(p, px, engine).find((x) => x.key === 'proxy')!.value
+      }
+      const req = requiredCountry(p)
+      if (c.key === 'site' && req && t?.country !== req) return fail(`Le site exige une ${ipPhrase(req)} (proxy : ${countryName(t?.country) ?? 'inconnu'}).`, 'changeProxy')
+      if (c.key === 'timezone' || c.key === 'language') {
+        const bad = c.key === 'timezone' ? !!t?.timezone && p.timezone !== t.timezone : !!t?.country && countryFromLocale(p.locale) !== t.country
+        if (bad && p.auto) {
+          Object.assign(p, autoSettings(p.targetSite, p.fingerprint.seed, t))
+          p.updatedAt = nowIso()
+          push()
+        } else if (bad) {
+          return fail(c.key === 'timezone' ? `Fuseau du proxy : ${t?.timezone}.` : `Le proxy est situé ${countryName(t?.country) ? `en ${countryName(t?.country)}` : 'ailleurs'}.`, 'alignSettings')
+        }
+        c.value = c.key === 'timezone' ? p.timezone : p.locale
+      }
+      if (c.key === 'webrtc' && p.lastLeakCheck?.webrtcLeak === true) {
+        // Signalée une fois : le prochain lancement refait le contrôle au lieu de bloquer le profil indéfiniment.
+        p.lastLeakCheck.webrtcLeak = null
+        push()
+        return fail('Fuite détectée au dernier lancement.')
+      }
+      await sleep(180 - (Date.now() - started))
+      c.status = 'ok'
+      send(c)
+    }
+    return { ok: true as const, checks, px: px!, test: t }
+  }
+
+  async function fetchRealIp(): Promise<string | undefined> {
+    try {
+      const r = await fetch('https://api.ipify.org?format=json', { signal: AbortSignal.timeout(5000) })
+      return ((await r.json()) as { ip?: string }).ip
+    } catch {
+      return undefined
+    }
+  }
+
+  /** Contrôles après lancement (toast natif sur la fenêtre Chrome), puis ouverture du site cible si tout est sain. */
+  async function postLaunch(p: Profile, ctx: BrowserContext, test: ProxyTestResult | undefined, pos: { x: number; y: number }) {
+    const expected = { ip: test?.exitIp, timezone: p.timezone, language: p.languages[0], webrtcIps: [], webdriver: false }
+    leaks[p.id] = { steps: evaluateLeaks(p, expected, { test, seedUnique: seedUnique(p) }).steps.map((s) => ({ ...s, status: 'pending' as const })), done: false, ok: false }
+    push()
+    host.showToast(p.id, { x: pos.x + p.fingerprint.window.width - 300 - 24, y: pos.y + 96, width: 300, height: 236 })
+    try {
+      const page = ctx.pages()[0] ?? (await ctx.newPage())
+      const [probe, realIp] = await Promise.all([probePage(page), fetchRealIp()])
+      const v = evaluateLeaks(p, probe, { test, realIp, seedUnique: seedUnique(p) })
+      for (let i = 0; i < v.steps.length; i++) {
+        const l = leaks[p.id]
+        if (!l) return
+        l.steps[i] = v.steps[i]
+        push()
+        await sleep(350)
+      }
+      if (leaks[p.id]) Object.assign(leaks[p.id], { done: true, ok: !v.failed, failed: v.failed })
+      if (alive(p)) p.lastLeakCheck = v.check
+      push()
+      // En cas de fuite, on n'ouvre surtout pas le site cible.
+      const target = !v.failed && p.targetSite ? resolveSite(p.targetSite)?.startUrl : undefined
+      if (target && !page.isClosed()) await page.goto(target, { waitUntil: 'commit' }).catch(() => {})
+    } catch (e) {
+      if (leaks[p.id]) Object.assign(leaks[p.id], { done: true, ok: false, failed: `Contrôles impossibles : ${msg(e)}` })
+      push()
+    }
+  }
+
+  function track(p: Profile, ctx: BrowserContext) {
+    const watch = (page: Page) =>
+      page.on('framenavigated', (f) => {
+        if (f.parentFrame() || !alive(p)) return
+        try {
+          const u = new URL(f.url())
+          if (u.protocol !== 'https:' && u.protocol !== 'http:') return
+          const d = baseDomain(u.hostname)
+          p.lastActivityAt = nowIso()
+          if (!p.visitedDomains.includes(d)) {
+            p.visitedDomains.push(d)
+            if (p.visitedDomains.length > 500) p.visitedDomains.shift()
+          }
+          push()
+        } catch {
+          // URL illisible : ignorée.
+        }
+      })
+    ctx.pages().forEach(watch)
+    ctx.on('page', watch)
+  }
+
+  async function countCookies(p: Profile, ctx?: BrowserContext) {
+    const n = (await ctx?.cookies().catch(() => null))?.length
+    if (n != null && alive(p)) {
+      p.cookies.count = n
+      push()
+    }
+  }
+
+  // ---------- robot (génération à la création, réchauffement) ----------
+
+  async function runPass(id: string, mode: 'accelerated' | 'normal') {
+    const p = db.profiles.find((x) => x.id === id)
+    if (!p || runtimes.has(id) || p.status !== 'ready') return
+    const px = proxyOf(p)
+    if (!px || !engine.found || !engine.path) {
+      toast('error', `${p.name} : ${!px ? 'aucun proxy attribué' : 'Google Chrome introuvable'}, cookies non générés.`)
+      return
+    }
+    const kind = mode === 'accelerated' ? 'generation' : 'warmup'
+    const rt: Runtime = { kind, index: -1, abort: new AbortController() }
+    let finish = () => {}
+    rt.done = new Promise<void>((r) => (finish = r))
+    runtimes.set(id, rt)
+    p.status = mode === 'accelerated' ? 'generating' : 'warming'
+    p.warmup.mode = mode
+    push()
+    const session: Session = { id: randomUUID(), profileId: id, kind, startedAt: nowIso() }
+    try {
+      rt.relay = await openRelay(upstream(px))
+      rt.ctx = await openContext({ executablePath: engine.path, userDataDir: profileDir(id), proxyUrl: rt.relay.url, profile: p, position: { x: 40, y: 40 }, robot: true })
+      await minimizeWindow(rt.ctx, rt.ctx.pages()[0] ?? (await rt.ctx.newPage())).catch(() => {})
+      const site = p.targetSite ? resolveSite(p.targetSite) : null
+      const res = await runRobot(rt.ctx, {
+        mode, country: p.country, known: p.visitedDomains, cookieTarget: p.cookies.target, signal: rt.abort!.signal,
+        target: site ? { domain: site.domain, url: site.startUrl } : undefined,
+        onProgress: (n) => {
+          p.cookies.count = n
+          push()
+        },
+        log: (m) => console.warn(`[robot ${p.name}] ${m}`),
+      })
+      // Annulé ou non, la progression est conservée.
+      const at = nowIso()
+      p.cookies.count = res.cookies
+      p.visitedDomains = [...new Set([...p.visitedDomains, ...res.domains])].slice(-500)
+      p.warmup = { ...p.warmup, sessions: p.warmup.sessions + 1, lastAt: at, finishedAt: at }
+      p.lastActivityAt = at
+      db.sessions.push({ ...session, endedAt: at })
+      if (mode === 'accelerated' && !rt.abort!.signal.aborted) toast('success', `${p.name} : ${res.cookies} cookies générés`)
+    } catch (e) {
+      if (!rt.abort!.signal.aborted) {
+        console.warn(`[robot ${p.name}]`, e)
+        if (!rt.ctx) toast('error', `${p.name} : lancement du robot impossible (${msg(e)})`)
+      }
+    } finally {
+      await rt.ctx?.close().catch(() => {})
+      await rt.relay?.close().catch(() => {})
+      if (runtimes.get(id) === rt) runtimes.delete(id)
+      if (alive(p)) p.status = 'ready'
+      push()
+      finish()
+    }
+  }
+
+  /** Annule un passage du robot (< 2 s : fermeture du contexte) en gardant sa progression. */
+  async function stopRobot(id: string) {
+    const rt = runtimes.get(id)
+    if (rt?.kind !== 'warmup' && rt?.kind !== 'generation') return
+    rt.abort?.abort()
+    await rt.ctx?.close().catch(() => {})
+    await rt.done
+  }
+
+  /** Chrome sans réseau (export/import) : cookies lus ou écrits, puis fermeture. */
+  async function offline<T>(p: Profile, fn: (ctx: BrowserContext) => Promise<T>): Promise<T> {
+    const executablePath = assertChrome()
+    if (runtimes.has(p.id)) throw new Error("Arrêtez le profil avant de l'exporter")
+    const rt: Runtime = { kind: 'transfer', index: -1 }
+    runtimes.set(p.id, rt)
+    try {
+      rt.ctx = await openContext({ executablePath, userDataDir: profileDir(p.id), proxyUrl: BLACKHOLE, profile: p, position: { x: 40, y: 40 }, robot: true })
+      await minimizeWindow(rt.ctx, rt.ctx.pages()[0] ?? (await rt.ctx.newPage())).catch(() => {})
+      return await fn(rt.ctx)
+    } finally {
+      await rt.ctx?.close().catch(() => {})
+      runtimes.delete(p.id)
+    }
+  }
+
+  const stopScheduler = startScheduler(() => {
+    if (!engine.found) return
+    const eligible = db.profiles.filter((p) => proxyOf(p))
+    for (const p of pickWarmups(eligible, db.settings.warmup, robotsActive(), (id) => runtimes.has(id))) void runPass(p.id, 'normal')
+  })
+
+  // ---------- API ----------
+
+  const api: Core = {
+    async getState() {
+      if (notice) {
+        // Premier appel de l'interface : elle écoute déjà les événements.
+        const n = notice
+        notice = undefined
+        setTimeout(() => toast('error', n), 500)
+      }
+      return snapshot()
+    },
+
+    async createProfile(input) {
+      if (db.profiles.length >= db.settings.license.maxProfiles) throw new Error('Limite de la licence atteinte')
+      assertFreeProxy(input.proxyId)
+      const px = input.proxyId ? proxy(input.proxyId) : undefined
+      const { screen, workArea } = host.display()
+      const p = makeProfile(input, {
+        id: randomUUID(), now: new Date(), index: db.profiles.length, seed: uniqueSeed(seeds()), proxyTest: px?.lastTest, engine, screen, workArea,
+        noiseDefault: db.settings.noiseDefault,
+      })
+      db.profiles.push(p)
+      push()
+      if (input.cookies.generateOnCreate) void runPass(p.id, 'accelerated')
+      return structuredClone(p)
+    },
+    async updateProfile(id, patch) {
+      const p = profile(id)
+      assertFreeProxy(patch.proxyId, id)
+      applyProfilePatch(p, patch, (pid) => (pid ? db.proxies.find((x) => x.id === pid)?.lastTest : undefined))
+      push()
+      return structuredClone(p)
+    },
+    async deleteProfile(id) {
+      const p = profile(id)
+      const rt = runtimes.get(id)
+      if (rt) {
+        rt.abort?.abort()
+        await rt.ctx?.close().catch(() => {})
+        await rt.done
+      }
+      db.profiles = db.profiles.filter((x) => x !== p)
+      db.sessions = db.sessions.filter((s) => s.profileId !== id)
+      delete leaks[id]
+      host.closeToast(id)
+      rmSync(join(host.dataDir, 'profiles', id), { recursive: true, force: true })
+      push()
+    },
+    async regenerateFingerprint(id) {
+      const p = profile(id)
+      p.fingerprint.seed = uniqueSeed(seeds())
+      p.updatedAt = nowIso()
+      push()
+      return structuredClone(p)
+    },
+    async launchProfile(id) {
+      const p = profile(id)
+      const current = runtimes.get(id)
+      if (current?.kind === 'manual') {
+        await api.focusProfile(id)
+        return { launched: true, checks: [] }
+      }
+      if (current?.kind === 'transfer') throw new Error('Transfert en cours pour ce profil')
+      if (current) await stopRobot(id)
+
+      const pre = await preChecks(p)
+      if (!pre.ok) return { launched: false, checks: structuredClone(pre.checks) }
+      if (runtimes.has(id)) return { launched: true, checks: structuredClone(pre.checks) }
+
+      const pos = cascade()
+      const rt: Runtime = { kind: 'manual', index: pos.index }
+      runtimes.set(id, rt)
+      let ctx: BrowserContext
+      try {
+        rt.relay = await openRelay(upstream(pre.px))
+        ctx = rt.ctx = await openContext({ executablePath: assertChrome(), userDataDir: profileDir(id), proxyUrl: rt.relay.url, profile: p, position: pos })
+      } catch (e) {
+        runtimes.delete(id)
+        await rt.relay?.close().catch(() => {})
+        throw new Error(`Lancement impossible : ${msg(e)}`)
+      }
+      const session: Session = { id: randomUUID(), profileId: id, kind: 'manual', startedAt: nowIso() }
+      db.sessions.push(session)
+      Object.assign(p, { status: 'running', lastLaunchedAt: session.startedAt, lastActivityAt: session.startedAt })
+      track(p, ctx)
+      rt.timer = setInterval(() => void countCookies(p, ctx), 60_000)
+      ctx.on('close', () => {
+        clearInterval(rt.timer)
+        void rt.relay?.close().catch(() => {})
+        if (runtimes.get(id) === rt) runtimes.delete(id)
+        session.endedAt = nowIso()
+        delete leaks[id]
+        host.closeToast(id)
+        if (alive(p)) Object.assign(p, { status: 'ready', lastActivityAt: session.endedAt })
+        push()
+      })
+      push()
+      void postLaunch(p, ctx, pre.test, pos)
+      return { launched: true, checks: structuredClone(pre.checks) }
+    },
+    async stopProfile(id) {
+      const rt = runtimes.get(id)
+      if (rt?.kind !== 'manual') return
+      await countCookies(profile(id), rt.ctx)
+      await rt.ctx?.close().catch(() => {})
+    },
+    async focusProfile(id) {
+      await runtimes.get(id)?.ctx?.pages()[0]?.bringToFront().catch(() => {})
+    },
+    async getScore(id) {
+      return scoreOf(profile(id))
+    },
+    async startWarmup(id) {
+      const p = profile(id)
+      if (!proxyOf(p)) throw new Error('Aucun proxy attribué à ce profil')
+      assertChrome()
+      if (runtimes.has(id)) throw new Error('Profil déjà en cours d’utilisation')
+      void runPass(id, 'normal')
+    },
+    async cancelWarmup(id) {
+      await stopRobot(id)
+    },
+    async applyFix(id, fix) {
+      const p = profile(id)
+      switch (fix) {
+        case 'changeProxy':
+          emit({ type: 'open-edit', id })
+          return
+        case 'testProxy':
+          if (p.proxyId) await testStored(proxy(p.proxyId))
+          return
+        case 'warmup':
+          await api.startWarmup(id)
+          return
+        case 'alignSettings':
+          p.auto = true
+          Object.assign(p, autoSettings(p.targetSite, p.fingerprint.seed, proxyOf(p)?.lastTest))
+          break
+        case 'enableNoise':
+          p.fingerprint.noise = true
+          break
+        case 'regenerateFingerprint':
+          p.fingerprint.seed = uniqueSeed(seeds())
+          break
+      }
+      p.updatedAt = nowIso()
+      push()
+    },
+    async exportProfile(id, opts) {
+      const p = profile(id)
+      if (runtimes.has(id)) throw new Error("Arrêtez le profil avant de l'exporter")
+      const path = await host.saveFile(`${p.name}.${FILE_EXT}`)
+      if (!path) return null
+      const cookies = await offline(p, (ctx) => ctx.cookies())
+      const px = opts.includeProxy ? proxyOf(p) : undefined
+      const m: Manifest = {
+        format: 'nova-profile', version: 1, exportedAt: nowIso(), app: `${APP_NAME} ${host.version}`,
+        profile: {
+          name: p.name, color: p.color, targetSite: p.targetSite, presetId: p.presetId, country: p.country, timezone: p.timezone, locale: p.locale,
+          languages: p.languages, geolocation: p.geolocation, auto: p.auto, fingerprint: p.fingerprint, visitedDomains: p.visitedDomains,
+          createdAt: p.createdAt, cookies: { target: p.cookies.target, count: p.cookies.count }, warmup: { sessions: p.warmup.sessions, lastAt: p.warmup.lastAt },
+        },
+        proxy: px && {
+          protocol: px.protocol, host: px.host, port: px.port, username: px.username, password: host.unseal(px.passwordEnc), type: px.type, mode: px.mode,
+          rotationUrl: px.rotationUrl, label: px.label,
+        },
+        cookies: cookies as Manifest['cookies'],
+        files: readProfileFiles(profileDir(id)),
+      }
+      writeFileSync(path, await encryptManifest(m, opts.password))
+      return { path }
+    },
+    async importProfile(opts) {
+      const path = await host.openFile()
+      if (!path) return null
+      const m = await decryptManifest(readFileSync(path), opts.password)
+      if (db.profiles.length >= db.settings.license.maxProfiles) throw new Error('Limite de la licence atteinte')
+      const name = db.profiles.some((x) => x.name === m.profile.name) ? `${m.profile.name.slice(0, 30)} (importé)` : m.profile.name
+      const seedTaken = seeds().includes(m.profile.fingerprint.seed)
+      let proxyId: string | undefined
+      if (m.proxy) {
+        const mp = m.proxy
+        const same = db.proxies.find((x) => x.host === mp.host && x.port === mp.port && (x.username ?? '') === (mp.username ?? ''))
+        if (!same) proxyId = addProxyRaw(mp).id
+        else if (!owner(same.id)) proxyId = same.id
+        else toast('info', 'Le proxy du fichier est déjà utilisé par un autre profil : attribuez-en un.')
+      }
+      const { cookies: c, warmup: w, ...rest } = m.profile
+      const { screen } = host.display()
+      const p: Profile = {
+        ...rest, id: randomUUID(), name, initials: initialsOf(name), proxyId,
+        // L'empreinte reste réelle : système et version de Chrome sont ceux de cette machine.
+        fingerprint: { ...rest.fingerprint, seed: seedTaken ? uniqueSeed(seeds()) : rest.fingerprint.seed, os: engine.os, osLabel: engine.osLabel, browserMajor: engine.major ?? 0, screen },
+        cookies: { target: c.target, count: c.count, generateOnCreate: false },
+        warmup: { enabled: true, sessions: w.sessions, lastAt: w.lastAt },
+        status: 'ready', updatedAt: nowIso(),
+      }
+      writeProfileFiles(profileDir(p.id), m.files)
+      db.profiles.push(p)
+      push()
+      try {
+        await offline(p, (ctx) => ctx.addCookies(m.cookies as Parameters<BrowserContext['addCookies']>[0]))
+      } catch (e) {
+        toast('error', `Cookies non restaurés : ${msg(e)}`)
+      }
+      if (seedTaken) toast('info', 'Empreinte régénérée')
+      return structuredClone(p)
+    },
+
+    async addProxy(input) {
+      const x = addProxyRaw(input)
+      push()
+      return pub(x)
+    },
+    async updateProxy(id, input) {
+      const x = proxy(id)
+      const moved = x.protocol !== input.protocol || x.host !== input.host || x.port !== input.port || (x.username ?? '') !== (input.username ?? '') || !!input.password
+      Object.assign(x, {
+        protocol: input.protocol, host: input.host, port: input.port, username: input.username || undefined, type: input.type, mode: input.mode,
+        rotationUrl: input.rotationUrl || undefined, label: input.label || undefined,
+      })
+      if (!x.username) x.passwordEnc = undefined
+      else if (input.password) x.passwordEnc = host.seal(input.password)
+      // Autre point d'accès : l'ancien test ne vaut plus.
+      if (moved) x.lastTest = undefined
+      push()
+      return pub(x)
+    },
+    async deleteProxy(id) {
+      proxy(id)
+      const o = owner(id)
+      if (o && runtimes.has(o.id)) throw new Error("Arrêtez d'abord le profil qui utilise ce proxy")
+      db.proxies = db.proxies.filter((x) => x.id !== id)
+      for (const p of db.profiles) if (p.proxyId === id) p.proxyId = undefined
+      push()
+    },
+    async importProxies(text, defaults) {
+      const { items, errors } = parseProxyList(text)
+      const ids: string[] = []
+      for (const it of items) {
+        const input = ProxyInputZ.safeParse({ ...defaults, ...it, protocol: it.protocol ?? defaults.protocol })
+        if (input.success) ids.push(addProxyRaw(input.data).id)
+        else errors.push({ line: it.line, reason: 'Hôte invalide' })
+      }
+      push()
+      return { added: ids.length, ids, errors }
+    },
+    async testProxy(id) {
+      return testStored(proxy(id))
+    },
+    async testProxyDraft(input) {
+      return test({ protocol: input.protocol, host: input.host, port: input.port, username: input.username, password: input.password }, input.type, 'draft')
+    },
+    async rotateProxyIp(id) {
+      const x = proxy(id)
+      if (!x.rotationUrl) throw new Error('Aucune URL de rotation pour ce proxy')
+      let status: number
+      try {
+        const res = await fetch(x.rotationUrl, { signal: AbortSignal.timeout(15_000) })
+        await res.arrayBuffer()
+        status = res.status
+      } catch (e) {
+        throw new Error(`Rotation impossible : ${msg(e)}`)
+      }
+      if (status >= 400) throw new Error(`Rotation refusée par le fournisseur (HTTP ${status})`)
+      await sleep(1500)
+      return testStored(x)
+    },
+
+    resolveSite: async (input) => resolveSite(input),
+
+    async createGroup(name) {
+      const g: Group = { id: randomUUID(), name: name.trim(), color: colorForIndex(db.groups.length), createdAt: nowIso() }
+      db.groups.push(g)
+      push()
+      return structuredClone(g)
+    },
+    async updateGroup(id, patch) {
+      const g = db.groups.find((x) => x.id === id)
+      if (!g) throw new Error('Groupe introuvable')
+      if (patch.name) g.name = patch.name.trim()
+      if (patch.color) g.color = patch.color
+      push()
+      return structuredClone(g)
+    },
+    async deleteGroup(id) {
+      db.groups = db.groups.filter((g) => g.id !== id)
+      for (const p of db.profiles) if (p.groupId === id) p.groupId = undefined
+      push()
+    },
+    async updateSettings(patch) {
+      Object.assign(db.settings, patch)
+      if ('chromePath' in patch) engine = detectChrome(db.settings.chromePath)
+      push()
+      return structuredClone(db.settings)
+    },
+    async redetectChrome() {
+      engine = detectChrome(db.settings.chromePath)
+      push()
+      return engine
+    },
+    async chooseChromePath() {
+      const path = await host.chooseChrome()
+      if (!path) return null
+      const info = detectChrome(path)
+      if (info.found) {
+        db.settings.chromePath = path
+        engine = info
+        push()
+      }
+      return info
+    },
+    async openDataFolder() {
+      host.openPath(host.dataDir)
+    },
+    async openExternal(url) {
+      host.openUrl(url)
+    },
+    async getDashboard() {
+      return computeDashboard(db.profiles, db.sessions, running())
+    },
+    async showProfileMenu(id) {
+      const rt = runtimes.get(id)
+      const later = (f: () => Promise<unknown>) => () => void f().catch((e) => toast('error', msg(e)))
+      host.popupMenu([
+        { label: 'Score de confiance', click: () => emit({ type: 'open-score', id }) },
+        { label: 'Modifier', click: () => emit({ type: 'open-edit', id }) },
+        { label: 'Réchauffer maintenant', enabled: !rt, click: later(() => api.startWarmup(id)) },
+        { label: rt?.kind === 'warmup' || rt?.kind === 'generation' ? 'Arrêter le robot' : 'Arrêter', enabled: !!rt && rt.kind !== 'transfer', click: later(() => (rt?.kind === 'manual' ? api.stopProfile(id) : stopRobot(id))) },
+        { label: "Régénérer l'empreinte", enabled: rt?.kind !== 'manual', click: later(() => api.regenerateFingerprint(id)) },
+        { separator: true },
+        { label: 'Exporter…', enabled: !rt, click: () => emit({ type: 'open-export', id }) },
+        { label: 'Supprimer…', click: () => emit({ type: 'ask-delete', id }) },
+      ])
+    },
+
+    async shutdown() {
+      stopScheduler()
+      for (const rt of runtimes.values()) rt.abort?.abort()
+      await Promise.race([Promise.all([...runtimes.values()].map((rt) => rt.ctx?.close().catch(() => {}))), sleep(5000)])
+      clearTimeout(pushTimer)
+      saver.flush()
+    },
+  }
+  return api
+}
