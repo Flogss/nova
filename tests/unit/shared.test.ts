@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { computeScore, scoreLevel, type ScoreProxy } from '../../src/shared/score'
 import { resolveSite, normalizeDomain } from '../../src/shared/presets'
 import { parseProxyLine, parseProxyList } from '../../src/shared/proxyparse'
-import { colorForIndex, initialsOf, proxyLabel, proxyMeta, proxyLocation } from '../../src/shared/derive'
+import { ageOn, colorForIndex, detectCarrier, initialsOf, parseTrackingNumbers, proxyLabel, proxyMeta, proxyLocation, trackingUrl } from '../../src/shared/derive'
+import { IdentityInputZ } from '../../src/shared/schemas'
 import { computeDashboard } from '../../src/shared/stats'
 import { autoSettings, makeProfile, pickWindow } from '../../src/shared/profile'
 import { countryName, languagesFor } from '../../src/shared/countries'
@@ -125,6 +126,27 @@ describe('import de proxys', () => {
     const r = parseProxyList('1.2.3.4:80\n\n# commentaire\nftp://1.2.3.4:21\nhost:99999\nn importe quoi\n5.6.7.8:3128')
     expect(r.items.map((i) => i.line)).toEqual([1, 7])
     expect(r.errors.map((e) => e.line)).toEqual([4, 5, 6])
+  })
+})
+
+describe('fiche et suivi de colis', () => {
+  it('âge révolu, la veille et le jour de l’anniversaire', () => {
+    const d = new Date(2026, 11, 16)
+    expect(ageOn('1990-12-17', d)).toBe(35)
+    expect(ageOn('1990-12-16', d)).toBe(36)
+    expect([ageOn(undefined, d), ageOn('16/12/1990', d), ageOn('2030-01-01', d)]).toEqual([undefined, undefined, undefined])
+  })
+  it('fiche : mail, téléphone et date validés, champs vides acceptés', () => {
+    expect(IdentityInputZ.safeParse({ email: 'jean@example.com', phone: '+33 6 12 34 56 78', birthDate: '1990-12-16', address: '' }).success).toBe(true)
+    expect(IdentityInputZ.safeParse({ email: 'jean@' }).success).toBe(false)
+    expect(IdentityInputZ.safeParse({ phone: 'appelle-moi' }).success).toBe(false)
+    expect(IdentityInputZ.safeParse({ birthDate: '1990-13-45' }).success).toBe(false)
+  })
+  it('numéros de suivi : extraits d’un texte collé, transporteur et lien', () => {
+    expect(parseTrackingNumbers('1z 999 aa1 01 2345 6784, 1234567890\n1234567890 ; commande 9876543210')).toEqual(['1Z999AA10123456784', '1234567890', '9876543210'])
+    expect(['1Z999AA10123456784', '1234567890'].map(detectCarrier)).toEqual(['ups', 'dhl'])
+    expect(trackingUrl({ carrier: 'ups', number: '1Z999AA10123456784' })).toBe('https://www.ups.com/track?loc=fr_FR&tracknum=1Z999AA10123456784')
+    expect(trackingUrl({ carrier: 'dhl', number: '1234567890' })).toBe('https://www.dhl.com/fr-fr/home/tracking.html?tracking-id=1234567890&submit=1')
   })
 })
 

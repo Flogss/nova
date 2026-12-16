@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { checkDnsbl } from '../../src/main/proxy/dnsbl'
 import { upstreamUrl } from '../../src/main/proxy/relay'
 import { detectType } from '../../src/main/proxy/tester'
-import { lookupIp } from '../../src/main/proxy/ipintel'
+import { lookupFraudScore, lookupIp } from '../../src/main/proxy/ipintel'
 import { MockAgent } from 'undici'
 import { emptyDb, loadDb, saveDbSync } from '../../src/main/store/db'
 import { writePrefs } from '../../src/main/engine/prefs'
@@ -76,6 +76,14 @@ describe('db', () => {
     expect(corrupt).toBeUndefined()
     expect(db.settings).toEqual(old.settings)
   })
+  it('base d’avant les colis et les fiches : chargée, liste de colis vide', () => {
+    const file = join(tmp(), 'db.json')
+    const { parcels: _, ...old } = emptyDb()
+    writeFileSync(file, JSON.stringify(old))
+    const { db, corrupt } = loadDb(file, 42)
+    expect(corrupt).toBeUndefined()
+    expect(db.parcels).toEqual([])
+  })
 })
 
 describe('prefs', () => {
@@ -113,6 +121,17 @@ describe('proxy', () => {
     agent.get('http://ip-api.com').intercept({ path: (p) => p.startsWith('/json/'), method: 'GET' })
       .reply(200, { status: 'success', query: '203.0.113.7', countryCode: 'fr', timezone: 'Europe/Paris', hosting: true })
     expect(await lookupIp(agent, 'ipapi.is', undefined, AbortSignal.timeout(2000))).toMatchObject({ ip: '203.0.113.7', country: 'FR', hosting: true })
+  })
+  it('score de fraude IPQualityScore : valeur, puis erreur de clé remontée', async () => {
+    const agent = new MockAgent()
+    agent.disableNetConnect()
+    const pool = agent.get('https://ipqualityscore.com')
+    pool.intercept({ path: '/api/json/ip/cle/203.0.113.7?strictness=1&allow_public_access_points=true', method: 'GET' })
+      .reply(200, { success: true, fraud_score: 88, proxy: true })
+    pool.intercept({ path: (p) => p.startsWith('/api/json/ip/mauvaise/'), method: 'GET' })
+      .reply(200, { success: false, message: 'Invalid or unauthorized key.' })
+    expect(await lookupFraudScore(agent, 'cle', '203.0.113.7', AbortSignal.timeout(2000))).toBe(88)
+    await expect(lookupFraudScore(agent, 'mauvaise', '203.0.113.7', AbortSignal.timeout(2000))).rejects.toThrow('Invalid or unauthorized key.')
   })
   it('comparaison de versions Chrome', () => {
     expect(['131.0.6778.86', '131.0.6778.108', '99.0.1.1'].sort(cmpVersion)).toEqual(['99.0.1.1', '131.0.6778.86', '131.0.6778.108'])

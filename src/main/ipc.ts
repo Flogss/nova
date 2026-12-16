@@ -6,6 +6,7 @@ import * as S from '../shared/schemas'
 import type { Core } from './core'
 
 const id = z.string().min(1).max(64)
+const httpsUrl = z.string().max(2048).refine((u) => URL.canParse(u) && new URL(u).protocol === 'https:', 'Lien https attendu')
 
 /** Arguments attendus pour chaque méthode : tout ce qui vient du renderer est validé ici (frontière de confiance). */
 export const ARGS = {
@@ -39,9 +40,17 @@ export const ARGS = {
   chooseChromePath: z.tuple([]),
   openDataFolder: z.tuple([]),
   // Liens externes : https uniquement.
-  openExternal: z.tuple([z.string().max(2048).refine((u) => URL.canParse(u) && new URL(u).protocol === 'https:', 'Lien https attendu')]),
+  openExternal: z.tuple([httpsUrl]),
   getDashboard: z.tuple([]),
   showProfileMenu: z.tuple([id]),
+  listDocuments: z.tuple([id]),
+  addDocuments: z.tuple([id]),
+  openDocument: z.tuple([id, S.DocNameZ]),
+  trashDocument: z.tuple([id, S.DocNameZ]),
+  openDocumentsFolder: z.tuple([id]),
+  openInProfile: z.tuple([id, httpsUrl]),
+  addParcels: z.tuple([S.ParcelInputZ]),
+  deleteParcel: z.tuple([id]),
 } satisfies { [K in ApiMethod]: z.ZodType<Parameters<Api[K]>> }
 
 export type IpcResult = { ok: true; data: unknown } | { ok: false; error: { code: string; message: string } }

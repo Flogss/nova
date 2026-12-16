@@ -9,6 +9,7 @@ export const API_METHODS = [
   'importProfile', 'addProxy', 'updateProxy', 'deleteProxy', 'importProxies', 'testProxy', 'testProxyDraft',
   'rotateProxyIp', 'resolveSite', 'createGroup', 'updateGroup', 'deleteGroup', 'updateSettings',
   'redetectChrome', 'chooseChromePath', 'openDataFolder', 'openExternal', 'getDashboard', 'showProfileMenu',
+  'listDocuments', 'addDocuments', 'openDocument', 'trashDocument', 'openDocumentsFolder', 'openInProfile', 'addParcels', 'deleteParcel',
 ] as const satisfies readonly Invokable[]
 
 export type ApiMethod = (typeof API_METHODS)[number]

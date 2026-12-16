@@ -63,6 +63,11 @@ const host: Host = {
     const r = await dialog.showOpenDialog(win!, { properties: ['openFile'], filters: [{ name: APP_NAME, extensions: [FILE_EXT] }] })
     return r.canceled ? undefined : r.filePaths[0]
   },
+  async openFiles() {
+    const r = await dialog.showOpenDialog(win!, { title: 'Ajouter des documents', properties: ['openFile', 'multiSelections'] })
+    return r.canceled ? [] : r.filePaths
+  },
+  trashItem: (p) => shell.trashItem(p),
   async chooseChrome() {
     const filters = process.platform === 'win32' ? [{ name: 'Google Chrome', extensions: ['exe'] }] : undefined
     const r = await dialog.showOpenDialog(win!, { title: 'Google Chrome', properties: ['openFile'], filters })

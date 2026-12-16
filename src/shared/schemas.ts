@@ -28,6 +28,8 @@ export const ProxyTestResultZ = z.object({
   isp: z.string().optional(),
   detectedType: ProxyTypeZ.optional(),
   flaggedAsProxy: z.boolean().optional(),
+  /** Score de fraude IPQualityScore (0–100), si une clé est enregistrée. */
+  fraudScore: z.number().optional(),
   blacklists: z.array(z.object({ zone: z.string(), listed: z.boolean().nullable() })),
   reasons: z.array(z.string()),
 })
@@ -67,6 +69,18 @@ export const LeakCheckZ = z.object({
   webdriver: z.boolean().optional(),
 })
 
+/** Fiche du profil : champs libres, tous facultatifs. */
+export const IdentityZ = z.object({
+  lastName: z.string().optional(),
+  firstName: z.string().optional(),
+  /** AAAA-MM-JJ */
+  birthDate: z.string().optional(),
+  birthPlace: z.string().optional(),
+  address: z.string().optional(),
+  email: z.string().optional(),
+  phone: z.string().optional(),
+})
+
 export const ProfileZ = z.object({
   id: z.string(),
   name: z.string().min(1).max(40),
@@ -100,6 +114,7 @@ export const ProfileZ = z.object({
   lastLaunchedAt: z.string().optional(),
   lastActivityAt: z.string().optional(),
   score: z.number().optional(),
+  identity: IdentityZ.optional(),
 })
 
 export const GroupZ = z.object({ id: z.string(), name: z.string().min(1).max(40), color: CardColorZ, createdAt: z.string() })
@@ -110,6 +125,15 @@ export const SessionZ = z.object({
   kind: z.enum(['manual', 'warmup', 'generation']),
   startedAt: z.string(),
   endedAt: z.string().optional(),
+})
+
+export const ParcelZ = z.object({
+  id: z.string(),
+  carrier: z.enum(['dhl', 'ups']),
+  number: z.string(),
+  profileId: z.string().optional(),
+  note: z.string().optional(),
+  createdAt: z.string(),
 })
 
 export const SettingsZ = z.object({
@@ -123,7 +147,7 @@ export const SettingsZ = z.object({
     windowEnd: z.number().int().min(1).max(24),
     maxParallel: z.number().int().min(1).max(4),
   }),
-  ipIntel: z.object({ provider: z.enum(['ip-api', 'ipapi.is']), apiKey: z.string().optional() }),
+  ipIntel: z.object({ provider: z.enum(['ip-api', 'ipapi.is']), apiKey: z.string().optional(), fraudKey: z.string().optional() }),
   latencyWarnMs: z.number().int().min(50).max(5000),
 })
 
@@ -134,6 +158,8 @@ export const DbFileZ = z.object({
   groups: z.array(GroupZ),
   sessions: z.array(SessionZ),
   settings: SettingsZ,
+  // Ajouté après la v1 : les bases plus anciennes n'ont pas ce champ.
+  parcels: z.array(ParcelZ).default([]),
 })
 
 // ---------- Entrées IPC (frontière de confiance renderer → main) ----------
@@ -149,6 +175,20 @@ export const NewProfileInputZ = z.object({
   cookies: z.object({ target: z.number().int().min(50).max(2000), generateOnCreate: z.boolean() }),
 })
 
+/** Champ facultatif nettoyé ; vide = effacé. */
+const Opt = (max: number, ok?: (s: string) => boolean, message?: string) =>
+  z.string().trim().max(max).refine((s) => !s || !ok || ok(s), message).optional()
+
+export const IdentityInputZ = z.object({
+  lastName: Opt(60),
+  firstName: Opt(60),
+  birthDate: Opt(10, (s) => /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s)), 'Date de naissance invalide'),
+  birthPlace: Opt(120),
+  address: Opt(300),
+  email: Opt(254, (s) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s), 'Adresse mail invalide'),
+  phone: Opt(30, (s) => /^\+?[0-9 ().-]{6,}$/.test(s), 'Numéro de téléphone invalide'),
+})
+
 export const ProfilePatchZ = z.object({
   name: Name40.optional(),
   targetSite: z.string().trim().max(253).nullable().optional(),
@@ -159,6 +199,7 @@ export const ProfilePatchZ = z.object({
   auto: z.boolean().optional(),
   noise: z.boolean().optional(),
   warmupEnabled: z.boolean().optional(),
+  identity: IdentityInputZ.optional(),
 })
 
 export const ProxyInputZ = z.object({
@@ -172,6 +213,17 @@ export const ProxyInputZ = z.object({
   rotationUrl: z.union([HttpUrl, z.literal('')]).optional(),
   label: z.string().trim().max(40).optional(),
 })
+
+export const ParcelInputZ = z.object({
+  /** Un ou plusieurs numéros (lignes, espaces ou virgules). */
+  numbers: z.string().max(5000),
+  carrier: z.enum(['auto', 'dhl', 'ups']),
+  profileId: z.string().optional(),
+  note: z.string().trim().max(120).optional(),
+})
+
+/** Nom d'un document de profil : un simple nom de fichier, jamais un chemin. */
+export const DocNameZ = z.string().min(1).max(255).refine((n) => !/[\\/]/.test(n) && !n.startsWith('.'), 'Nom de document invalide')
 
 export const ProxyDefaultsZ = z.object({ protocol: ProxyProtocolZ, type: ProxyTypeZ, mode: ProxyModeZ })
 export const SettingsPatchZ = SettingsZ.partial()
@@ -199,7 +251,7 @@ export const ManifestZ = z.object({
   app: z.string(),
   profile: ProfileZ.pick({
     name: true, color: true, targetSite: true, presetId: true, country: true, timezone: true, locale: true,
-    languages: true, geolocation: true, auto: true, fingerprint: true, visitedDomains: true, createdAt: true,
+    languages: true, geolocation: true, auto: true, fingerprint: true, visitedDomains: true, createdAt: true, identity: true,
   }).extend({
     cookies: z.object({ target: z.number().int(), count: z.number().int() }),
     warmup: z.object({ sessions: z.number().int(), lastAt: z.string().optional() }),
@@ -208,4 +260,6 @@ export const ManifestZ = z.object({
   cookies: z.array(CookieZ),
   /** Chemin relatif à `Default/` → contenu base64. */
   files: z.record(z.string(), z.string()),
+  /** Documents du profil (base64). */
+  documents: z.array(z.object({ name: DocNameZ, data: z.string() })).optional(),
 })

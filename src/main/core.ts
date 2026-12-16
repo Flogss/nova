@@ -1,16 +1,16 @@
 import { randomUUID } from 'node:crypto'
-import { readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { constants as fsConstants, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { basename, extname, join } from 'node:path'
 import { fetch } from 'undici'
 import type { BrowserContext, Page } from 'patchright'
 import type {
   Api, AppEvent, AppState, EngineInfo, FixAction, Group, LaunchCheck, Manifest, Profile, Proxy, ProxyInput, ProxyTestResult, ProxyType,
-  PublicProxy, Session, Size,
+  ProfileDocument, PublicProxy, Session, Size,
 } from '../shared/types'
 import { APP_NAME, FILE_EXT } from '../shared/brand'
 import { PROXY_TEST_TTL_MS } from '../shared/constants'
 import { countryFromLocale, countryName, ipPhrase } from '../shared/countries'
-import { colorForIndex, initialsOf } from '../shared/derive'
+import { colorForIndex, detectCarrier, initialsOf, parseTrackingNumbers } from '../shared/derive'
 import { resolveSite } from '../shared/presets'
 import { applyProfilePatch, autoSettings, expectedChecks, makeProfile } from '../shared/profile'
 import { parseProxyList } from '../shared/proxyparse'
@@ -45,6 +45,10 @@ export interface Host {
   closeToast(profileId: string): void
   saveFile(defaultName: string): Promise<string | undefined>
   openFile(): Promise<string | undefined>
+  /** Plusieurs fichiers quelconques (documents d'un profil). */
+  openFiles(): Promise<string[]>
+  /** Corbeille du système : récupérable, contrairement à une suppression. */
+  trashItem(path: string): Promise<void>
   chooseChrome(): Promise<string | undefined>
   openPath(path: string): void
   openUrl(url: string): void
@@ -54,7 +58,7 @@ export interface Host {
 export type Core = Omit<Api, 'onState' | 'onEvent'> & { shutdown(): Promise<void> }
 
 type Kind = 'manual' | 'warmup' | 'generation' | 'transfer'
-interface Runtime { kind: Kind; index: number; ctx?: BrowserContext; relay?: Relay; abort?: AbortController; done?: Promise<void>; timer?: NodeJS.Timeout }
+interface Runtime { kind: Kind; index: number; ctx?: BrowserContext; relay?: Relay; abort?: AbortController; done?: Promise<void>; timer?: NodeJS.Timeout; checked?: Promise<boolean> }
 
 // Proxy injoignable : export et import ouvrent Chrome sans aucun trafic réseau.
 const BLACKHOLE = 'http://127.0.0.1:9'
@@ -114,7 +118,7 @@ export function createCore(host: Host): Core {
   function snapshot(): AppState {
     for (const p of db.profiles) p.score = scoreOf(p).total
     return structuredClone({
-      profiles: db.profiles, proxies: db.proxies.map(pub), groups: db.groups, settings: db.settings, running: running(), engine,
+      profiles: db.profiles, proxies: db.proxies.map(pub), groups: db.groups, settings: db.settings, running: running(), engine, parcels: db.parcels,
       leaks, dataDir: host.dataDir, version: host.version,
     })
   }
@@ -133,7 +137,7 @@ export function createCore(host: Host): Core {
 
   const test = (u: Upstream, type: ProxyType, eventId: string, required?: string) =>
     runProxyTest(u, type, {
-      provider: db.settings.ipIntel.provider, apiKey: db.settings.ipIntel.apiKey, latencyWarnMs: db.settings.latencyWarnMs, requiredCountry: required,
+      provider: db.settings.ipIntel.provider, apiKey: db.settings.ipIntel.apiKey, fraudKey: db.settings.ipIntel.fraudKey, latencyWarnMs: db.settings.latencyWarnMs, requiredCountry: required,
       emit: (step, status, value) => emit({ type: 'proxy-test-step', proxyId: eventId, step, status, value }),
     })
 
@@ -226,8 +230,8 @@ export function createCore(host: Host): Core {
     }
   }
 
-  /** Contrôles après lancement (toast natif sur la fenêtre Chrome), puis ouverture du site cible si tout est sain. */
-  async function postLaunch(p: Profile, ctx: BrowserContext, test: ProxyTestResult | undefined, pos: { x: number; y: number }) {
+  /** Contrôles après lancement (toast natif sur la fenêtre Chrome), puis ouverture du site cible si tout est sain. Renvoie true sans fuite. */
+  async function postLaunch(p: Profile, ctx: BrowserContext, test: ProxyTestResult | undefined, pos: { x: number; y: number }): Promise<boolean> {
     const expected = { ip: test?.exitIp, timezone: p.timezone, language: p.languages[0], webrtcIps: [], webdriver: false }
     leaks[p.id] = { steps: evaluateLeaks(p, expected, { test, seedUnique: seedUnique(p) }).steps.map((s) => ({ ...s, status: 'pending' as const })), done: false, ok: false }
     push()
@@ -238,7 +242,7 @@ export function createCore(host: Host): Core {
       const v = evaluateLeaks(p, probe, { test, realIp, seedUnique: seedUnique(p) })
       for (let i = 0; i < v.steps.length; i++) {
         const l = leaks[p.id]
-        if (!l) return
+        if (!l) return false
         l.steps[i] = v.steps[i]
         push()
         await sleep(350)
@@ -249,10 +253,44 @@ export function createCore(host: Host): Core {
       // En cas de fuite, on n'ouvre surtout pas le site cible.
       const target = !v.failed && p.targetSite ? resolveSite(p.targetSite)?.startUrl : undefined
       if (target && !page.isClosed()) await page.goto(target, { waitUntil: 'commit' }).catch(() => {})
+      return !v.failed
     } catch (e) {
       if (leaks[p.id]) Object.assign(leaks[p.id], { done: true, ok: false, failed: `Contrôles impossibles : ${msg(e)}` })
       push()
+      return false
     }
+  }
+
+  // ---------- Documents du profil : profiles/<id>/documents ----------
+  const docsDir = (id: string) => join(host.dataDir, 'profiles', id, 'documents')
+  function docPath(id: string, name: string) {
+    if (basename(name) !== name || name.startsWith('.')) throw new Error('Nom de document invalide')
+    return join(docsDir(id), name)
+  }
+  function listDocs(id: string): ProfileDocument[] {
+    if (!existsSync(docsDir(id))) return []
+    return readdirSync(docsDir(id), { withFileTypes: true })
+      .filter((e) => e.isFile() && !e.name.startsWith('.'))
+      .map((e) => {
+        const st = statSync(join(docsDir(id), e.name))
+        return { name: e.name, size: st.size, addedAt: st.mtime.toISOString() }
+      })
+      .sort((a, b) => b.addedAt.localeCompare(a.addedAt))
+  }
+  /** « facture.pdf », puis « facture (2).pdf »… : on n'écrase jamais un document. */
+  function freeName(id: string, name: string) {
+    const clean = name.replace(/^\.+/, '') || 'document'
+    const ext = extname(clean)
+    let n = clean
+    for (let i = 2; existsSync(join(docsDir(id), n)); i++) n = `${clean.slice(0, clean.length - ext.length)} (${i})${ext}`
+    return n
+  }
+  function writeDoc(id: string, name: string, write: (dest: string) => void) {
+    mkdirSync(docsDir(id), { recursive: true })
+    const dest = join(docsDir(id), freeName(id, name))
+    write(dest)
+    const now = new Date()
+    utimesSync(dest, now, now) // date d'ajout, pas celle du fichier d'origine
   }
 
   function track(p: Profile, ctx: BrowserContext) {
@@ -417,7 +455,10 @@ export function createCore(host: Host): Core {
       db.sessions = db.sessions.filter((s) => s.profileId !== id)
       delete leaks[id]
       host.closeToast(id)
-      rmSync(join(host.dataDir, 'profiles', id), { recursive: true, force: true })
+      for (const x of db.parcels) if (x.profileId === id) x.profileId = undefined
+      // Corbeille plutôt que suppression définitive : dossier Chrome et documents restent récupérables.
+      const dir = join(host.dataDir, 'profiles', id)
+      if (existsSync(dir)) await host.trashItem(dir).catch((e) => toast('error', `Dossier du profil laissé en place : ${msg(e)}`))
       push()
     },
     async regenerateFingerprint(id) {
@@ -469,7 +510,7 @@ export function createCore(host: Host): Core {
         push()
       })
       push()
-      void postLaunch(p, ctx, pre.test, pos)
+      rt.checked = postLaunch(p, ctx, pre.test, pos)
       return { launched: true, checks: structuredClone(pre.checks) }
     },
     async stopProfile(id) {
@@ -533,6 +574,7 @@ export function createCore(host: Host): Core {
           name: p.name, color: p.color, targetSite: p.targetSite, presetId: p.presetId, country: p.country, timezone: p.timezone, locale: p.locale,
           languages: p.languages, geolocation: p.geolocation, auto: p.auto, fingerprint: p.fingerprint, visitedDomains: p.visitedDomains,
           createdAt: p.createdAt, cookies: { target: p.cookies.target, count: p.cookies.count }, warmup: { sessions: p.warmup.sessions, lastAt: p.warmup.lastAt },
+          identity: p.identity,
         },
         proxy: px && {
           protocol: px.protocol, host: px.host, port: px.port, username: px.username, password: host.unseal(px.passwordEnc), type: px.type, mode: px.mode,
@@ -540,6 +582,7 @@ export function createCore(host: Host): Core {
         },
         cookies: cookies as Manifest['cookies'],
         files: readProfileFiles(profileDir(id)),
+        documents: listDocs(id).map((d) => ({ name: d.name, data: readFileSync(join(docsDir(id), d.name)).toString('base64') })),
       }
       writeFileSync(path, await encryptManifest(m, opts.password))
       return { path }
@@ -569,6 +612,7 @@ export function createCore(host: Host): Core {
         status: 'ready', updatedAt: nowIso(),
       }
       writeProfileFiles(profileDir(p.id), m.files)
+      for (const d of m.documents ?? []) writeDoc(p.id, d.name, (dest) => writeFileSync(dest, Buffer.from(d.data, 'base64')))
       db.profiles.push(p)
       push()
       try {
@@ -698,6 +742,7 @@ export function createCore(host: Host): Core {
       host.popupMenu([
         { label: 'Score de confiance', click: () => emit({ type: 'open-score', id }) },
         { label: 'Modifier', click: () => emit({ type: 'open-edit', id }) },
+        { label: 'Fiche et documents', click: () => emit({ type: 'open-sheet', id }) },
         { label: 'Réchauffer maintenant', enabled: !rt, click: later(() => api.startWarmup(id)) },
         { label: rt?.kind === 'warmup' || rt?.kind === 'generation' ? 'Arrêter le robot' : 'Arrêter', enabled: !!rt && rt.kind !== 'transfer', click: later(() => (rt?.kind === 'manual' ? api.stopProfile(id) : stopRobot(id))) },
         { label: "Régénérer l'empreinte", enabled: rt?.kind !== 'manual', click: later(() => api.regenerateFingerprint(id)) },
@@ -705,6 +750,62 @@ export function createCore(host: Host): Core {
         { label: 'Exporter…', enabled: !rt, click: () => emit({ type: 'open-export', id }) },
         { label: 'Supprimer…', click: () => emit({ type: 'ask-delete', id }) },
       ])
+    },
+
+    async listDocuments(id) {
+      profile(id)
+      return listDocs(id)
+    },
+    async addDocuments(id) {
+      profile(id)
+      for (const src of await host.openFiles()) writeDoc(id, basename(src), (dest) => copyFileSync(src, dest, fsConstants.COPYFILE_EXCL))
+      return listDocs(id)
+    },
+    async openDocument(id, name) {
+      profile(id)
+      const path = docPath(id, name)
+      if (!existsSync(path)) throw new Error('Document introuvable')
+      host.openPath(path)
+    },
+    async trashDocument(id, name) {
+      profile(id)
+      const path = docPath(id, name)
+      if (existsSync(path)) await host.trashItem(path)
+      return listDocs(id)
+    },
+    async openDocumentsFolder(id) {
+      profile(id)
+      mkdirSync(docsDir(id), { recursive: true })
+      host.openPath(docsDir(id))
+    },
+    async openInProfile(id, url) {
+      let rt = runtimes.get(id)
+      if (rt && rt.kind !== 'manual') throw new Error('Profil occupé (robot ou transfert en cours) : réessayez plus tard')
+      if (!rt) {
+        const r = await api.launchProfile(id)
+        const failed = r.checks.find((c) => c.status === 'fail')
+        if (!r.launched) throw new Error(`Lancement impossible : ${failed ? `${failed.label} — ${failed.value}` : 'contrôle en échec'}`)
+        rt = runtimes.get(id)
+      }
+      // Même règle que pour le site cible : rien ne s'ouvre si les contrôles après lancement ont trouvé une fuite.
+      if (!rt?.ctx || !(await rt.checked)) throw new Error('Fuite détectée sur ce profil : page non ouverte')
+      const page = await rt.ctx.newPage()
+      await page.goto(url, { waitUntil: 'commit' })
+      await page.bringToFront()
+    },
+    async addParcels(input) {
+      if (input.profileId) profile(input.profileId)
+      const numbers = parseTrackingNumbers(input.numbers).filter((n) => !db.parcels.some((x) => x.number === n))
+      if (!numbers.length) throw new Error('Aucun nouveau numéro de suivi (déjà suivi ou non reconnu)')
+      const createdAt = nowIso()
+      for (const n of numbers)
+        db.parcels.push({ id: randomUUID(), carrier: input.carrier === 'auto' ? detectCarrier(n) : input.carrier, number: n, profileId: input.profileId, note: input.note || undefined, createdAt })
+      push()
+      return numbers.length
+    },
+    async deleteParcel(id) {
+      db.parcels = db.parcels.filter((x) => x.id !== id)
+      push()
     },
 
     async shutdown() {

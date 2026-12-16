@@ -93,3 +93,13 @@ export async function lookupIp(dispatcher: Dispatcher, provider: 'ip-api' | 'ipa
     proxy: r.proxy,
   }
 }
+
+const IpqsZ = z.looseObject({ success: z.boolean().optional(), message: z.string().optional(), fraud_score: z.number().optional() })
+
+/** Score de fraude IPQualityScore (0–100) d'une IP, appelé à travers le relais du proxy testé. */
+export async function lookupFraudScore(dispatcher: Dispatcher, key: string, ip: string, signal: AbortSignal): Promise<number> {
+  const url = `https://ipqualityscore.com/api/json/ip/${encodeURIComponent(key)}/${encodeURIComponent(ip)}?strictness=1&allow_public_access_points=true`
+  const r = IpqsZ.parse(await (await fetch(url, { dispatcher, signal })).json())
+  if (r.success === false || r.fraud_score == null) throw new Error(r.message || 'IPQualityScore indisponible')
+  return r.fraud_score
+}

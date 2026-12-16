@@ -20,4 +20,6 @@ export const DEFAULT_SETTINGS: Settings = {
 export const DNSBL_ZONES = ['zen.spamhaus.org', 'bl.spamcop.net', 'dnsbl.dronebl.org', 'dnsbl-1.uceprotect.net'] as const
 
 /** Un test de proxy plus récent que ça est réutilisé (vérification avant lancement, contrôles). */
+/** Score de fraude IPQualityScore à partir duquel l'IP est jugée suspecte (seuil recommandé par IPQS). */
+export const FRAUD_RISKY = 75
 export const PROXY_TEST_TTL_MS = 10 * 60 * 1000

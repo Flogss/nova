@@ -25,6 +25,12 @@ export type ProxyDefaults = z.infer<typeof S.ProxyDefaultsZ>
 export type SettingsPatch = z.infer<typeof S.SettingsPatchZ>
 export type GroupPatch = z.infer<typeof S.GroupPatchZ>
 export type Manifest = z.infer<typeof S.ManifestZ>
+export type Identity = z.infer<typeof S.IdentityZ>
+export type Parcel = z.infer<typeof S.ParcelZ>
+export type ParcelInput = z.infer<typeof S.ParcelInputZ>
+
+/** Fichier du dossier « documents » d'un profil. */
+export interface ProfileDocument { name: string; size: number; addedAt: string }
 
 export type Os = 'windows' | 'macos' | 'linux'
 export interface Size { width: number; height: number }
@@ -44,6 +50,7 @@ export interface AppState {
   groups: Group[]
   settings: Settings
   running: string[]
+  parcels: Parcel[]
   engine: EngineInfo
   /** Contrôles après lancement en cours/terminés, par profil lancé (toast natif). */
   leaks: Record<string, LiveLeak>
@@ -85,7 +92,7 @@ export interface DashboardData {
   recent: DashboardRecent[]
 }
 
-export type ProxyTestStep = 'geo' | 'type' | 'latency' | 'blacklists' | 'verdict'
+export type ProxyTestStep = 'geo' | 'type' | 'latency' | 'blacklists' | 'fraud' | 'verdict'
 
 export type AppEvent =
   | { type: 'launch-check'; id: string; check: LaunchCheck }
@@ -95,6 +102,7 @@ export type AppEvent =
   | { type: 'open-edit'; id: string }
   | { type: 'open-export'; id: string }
   | { type: 'ask-delete'; id: string }
+  | { type: 'open-sheet'; id: string }
 
 export interface ImportProxiesResult { added: number; ids: string[]; errors: { line: number; reason: string }[] }
 
@@ -137,4 +145,14 @@ export interface Api {
   openExternal(url: string): Promise<void>
   getDashboard(): Promise<DashboardData>
   showProfileMenu(id: string): Promise<void>
+
+  listDocuments(id: string): Promise<ProfileDocument[]>
+  addDocuments(id: string): Promise<ProfileDocument[]>
+  openDocument(id: string, name: string): Promise<void>
+  trashDocument(id: string, name: string): Promise<ProfileDocument[]>
+  openDocumentsFolder(id: string): Promise<void>
+  /** Ouvre une page https dans le Chrome du profil (lancé si besoin, jamais en cas de fuite). */
+  openInProfile(id: string, url: string): Promise<void>
+  addParcels(input: ParcelInput): Promise<number>
+  deleteParcel(id: string): Promise<void>
 }

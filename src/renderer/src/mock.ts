@@ -1,12 +1,12 @@
 // API simulée du mode démo web (`npm run dev:web`). Jamais incluse dans le build Electron (__WEB_DEMO__ = false).
 // Elle implémente exactement l'interface Api en mémoire, avec les données et le rythme de la vidéo (PROMPT.md §7.13, §20.2).
 import type {
-  Api, AppEvent, AppState, CardColor, CountryCode, EngineInfo, Group, LaunchCheck, LiveLeak, Profile, Proxy, ProxyInput,
-  ProxyMode, ProxyTestResult, ProxyTestStep, ProxyType, PublicProxy, Session, Settings,
+  Api, AppEvent, AppState, CardColor, CountryCode, EngineInfo, Group, Identity, LaunchCheck, LiveLeak, Parcel, Profile, ProfileDocument,
+  Proxy, ProxyInput, ProxyMode, ProxyTestResult, ProxyTestStep, ProxyType, PublicProxy, Session, Settings,
 } from '../../shared/types'
 import { DEFAULT_SETTINGS, DNSBL_ZONES } from '../../shared/constants'
 import { COUNTRIES, countryName } from '../../shared/countries'
-import { PROXY_TYPE_TILE, colorForIndex, initialsOf, proxyLocation } from '../../shared/derive'
+import { PROXY_TYPE_TILE, colorForIndex, detectCarrier, initialsOf, parseTrackingNumbers, proxyLocation } from '../../shared/derive'
 import { fmtMs } from '../../shared/format'
 import { resolveSite } from '../../shared/presets'
 import { applyProfilePatch, autoSettings, expectedChecks, makeProfile, pickWindow } from '../../shared/profile'
@@ -59,14 +59,21 @@ const PROFILE_SEED: [string, string, CardColor, string, [number, number], string
   ['pe', 'Perso ES 01', 'cyan', 'Windows 11', [1680, 1050], 'px-pe', undefined, 210, 30, 4, 3, undefined, 2 * DAY],
 ]
 
+// Fiches de démo : noms fictifs, domaine .example réservé, numéro de la plage fictive.
+const IDENTITY_SEED: Record<string, Identity> = {
+  bf: { firstName: 'Camille', lastName: 'Exemple', birthDate: '1994-03-12', birthPlace: 'Lyon', address: "12 rue de l'Exemple, 75011 Paris", email: 'camille.exemple@outlook.example', phone: '+33 1 99 00 12 34' },
+  cu: { firstName: 'Alex', lastName: 'Demo', email: 'alex.demo@outlook.example' },
+}
+
 function testResult(type: ProxyType, city: string, country: CountryCode, ip: string, latencyMs: number, flagged: boolean, tz?: string, at = nowIso()): ProxyTestResult {
   const c = COUNTRIES[country]
   const [asn, isp] = ISP[city] ?? ['AS64500', 'Opérateur de démo']
   const dc = type === 'datacenter'
+  const fraudScore = dc ? 88 : ((Number(ip.split('.').at(-1)) * 7) % 40) + (flagged ? 30 : 0)
   return {
     at, ok: true, health: dc ? 'risky' : 'healthy', latencyMs, exitIp: ip, country, countryName: c.name, city,
     timezone: tz ?? c.tz, lat: c.capital[0], lon: c.capital[1], asn, isp, detectedType: type, flaggedAsProxy: flagged,
-    blacklists: DNSBL_ZONES.map((zone) => ({ zone, listed: false })),
+    blacklists: DNSBL_ZONES.map((zone) => ({ zone, listed: false })), fraudScore,
     reasons: dc ? ['IP de datacenter : facilement repérée par les sites.'] : [],
   }
 }
@@ -110,7 +117,7 @@ export function createMockApi(): Api {
     const created = new Date(now - days * DAY - HOUR).toISOString()
     const auto = autoSettings(resolved?.domain, seed, test)
     profiles.push({
-      id, name, initials: initialsOf(name), color, groupId,
+      id, name, initials: initialsOf(name), color, groupId, identity: IDENTITY_SEED[id],
       targetSite: resolved?.domain, presetId: resolved?.presetId, proxyId, ...auto, auto: true,
       fingerprint: {
         seed, noise: true, os: 'windows', osLabel, browserMajor: 150, screen: { width: sw, height: sh },
@@ -124,6 +131,17 @@ export function createMockApi(): Api {
       createdAt: created, updatedAt: new Date(now - ago).toISOString(), lastLaunchedAt: new Date(now - ago).toISOString(), lastActivityAt: new Date(now - ago).toISOString(),
     })
   }
+
+  const docs: Record<string, ProfileDocument[]> = {
+    bf: [
+      { name: 'facture-mars.pdf', size: 184_320, addedAt: new Date(now - 2 * DAY).toISOString() },
+      { name: 'capture-commande.jpg', size: 912_384, addedAt: new Date(now - 5 * DAY).toISOString() },
+    ],
+  }
+  const parcels: Parcel[] = [
+    { id: 'pc-1', carrier: 'ups', number: '1Z999AA10123456784', profileId: 'cu', note: 'Commande Amazon', createdAt: new Date(now - DAY).toISOString() },
+    { id: 'pc-2', carrier: 'dhl', number: '1234567890', profileId: 'bf', note: 'Retour', createdAt: new Date(now - 3 * HOUR).toISOString() },
+  ]
 
   // Sessions des 7 derniers jours : 21, 26, 23, 31, 29, 36, 42 (aujourd'hui en dernier).
   const sessions: Session[] = []
@@ -170,7 +188,7 @@ export function createMockApi(): Api {
   function snapshot(): AppState {
     for (const p of profiles) p.score = scoreOf(p)
     return structuredClone({
-      profiles, proxies: proxies.map(pub), groups, settings, running, engine,
+      profiles, proxies: proxies.map(pub), groups, settings, running, parcels, engine,
       leaks, dataDir: 'C:\\Users\\demo\\AppData\\Roaming\\Feur AntiDetect', version: '1.0.0',
     })
   }
@@ -209,6 +227,7 @@ export function createMockApi(): Api {
           ['type', r.detectedType ? PROXY_TYPE_TILE[r.detectedType] : '—'],
           ['latency', fmtMs(r.latencyMs)],
           ['blacklists', `${verified.filter((b) => b.listed).length} / ${verified.length}`],
+          ['fraud', r.fraudScore != null ? `${r.fraudScore} / 100` : 'sans clé'],
         ]
       : []
     for (const [step, value] of steps) {
@@ -345,6 +364,8 @@ export function createMockApi(): Api {
       const r = running.indexOf(id)
       if (r >= 0) running.splice(r, 1)
       delete leaks[id]
+      delete docs[id]
+      for (const x of parcels) if (x.profileId === id) x.profileId = undefined
       push()
     },
     async regenerateFingerprint(id) {
@@ -536,6 +557,42 @@ export function createMockApi(): Api {
     },
     async showProfileMenu() {
       // Menu natif d'Electron : rien à afficher dans la démo web.
+    },
+
+    listDocuments: async (id) => (mustProfile(id), structuredClone(docs[id] ?? [])),
+    async addDocuments(id) {
+      mustProfile(id)
+      const list = (docs[id] ??= [])
+      list.unshift({ name: `document-${list.length + 1}.pdf`, size: 48_128, addedAt: nowIso() })
+      return structuredClone(list)
+    },
+    async openDocument() {
+      toast('info', "Ouverture du document : disponible dans l'application de bureau")
+    },
+    async trashDocument(id, name) {
+      docs[id] = (docs[id] ?? []).filter((d) => d.name !== name)
+      return structuredClone(docs[id])
+    },
+    async openDocumentsFolder() {
+      toast('info', "Ouverture du dossier : disponible dans l'application de bureau")
+    },
+    async openInProfile(id, url) {
+      const r = await api.launchProfile(id)
+      if (!r.launched) throw new Error('Lancement impossible : contrôle en échec')
+      toast('info', `${mustProfile(id).name} : ${new URL(url).hostname} ouvert dans le profil`)
+    },
+    async addParcels(input) {
+      const numbers = parseTrackingNumbers(input.numbers).filter((n) => !parcels.some((x) => x.number === n))
+      if (!numbers.length) throw new Error('Aucun nouveau numéro de suivi (déjà suivi ou non reconnu)')
+      for (const n of numbers)
+        parcels.push({ id: `pc-${n}`, carrier: input.carrier === 'auto' ? detectCarrier(n) : input.carrier, number: n, profileId: input.profileId, note: input.note || undefined, createdAt: nowIso() })
+      push()
+      return numbers.length
+    },
+    async deleteParcel(id) {
+      const i = parcels.findIndex((x) => x.id === id)
+      if (i >= 0) parcels.splice(i, 1)
+      push()
     },
   }
   return api

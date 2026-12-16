@@ -6,6 +6,8 @@ import { Sidebar, TitleBar, type View } from './Shell'
 import { ConfirmDialog, EASE, Toasts, type ConfirmOpts } from './ui'
 import { DashboardView } from './views/Dashboard'
 import { GroupsView } from './views/Groups'
+import { MailView } from './views/Mail'
+import { ParcelsView } from './views/Parcels'
 import { ProfilesView } from './views/Profiles'
 import { ProxiesView } from './views/Proxies'
 import { SettingsView } from './views/Settings'
@@ -13,6 +15,7 @@ import { Splash } from './views/Splash'
 import { LaunchCheckPopover, type LaunchTarget } from './features/LaunchCheckPopover'
 import { NewProfileModal } from './features/NewProfileModal'
 import { ImportProxiesModal, ProxyFormModal } from './features/ProxyForms'
+import { ProfileSheet } from './features/ProfileSheet'
 import { ScorePanel } from './features/ScorePanel'
 import { ExportModal, ImportProfileModal } from './features/Transfer'
 
@@ -28,6 +31,7 @@ export function App() {
   const [scoreId, setScoreId] = useState<string | null>(null)
   const [launch, setLaunch] = useState<LaunchTarget | null>(null)
   const [exportId, setExportId] = useState<string | null>(null)
+  const [sheetId, setSheetId] = useState<string | null>(null)
   const [importProfile, setImportProfile] = useState(false)
   const [confirm, setConfirm] = useState<ConfirmOpts | null>(null)
 
@@ -41,12 +45,13 @@ export function App() {
       setScoreId(e.id)
     } else if (e.type === 'open-edit') setProfileModal({ editId: e.id })
     else if (e.type === 'open-export') setExportId(e.id)
+    else if (e.type === 'open-sheet') setSheetId(e.id)
     else if (e.type === 'ask-delete') {
       const p = state?.profiles.find((x) => x.id === e.id)
       if (p)
         setConfirm({
           title: 'Supprimer le profil ?',
-          message: `Supprimer « ${p.name} » ? Son dossier, ses cookies et son historique seront supprimés définitivement.`,
+          message: `Supprimer « ${p.name} » ? Sa fiche et son historique seront effacés ; son dossier (cookies, documents) partira dans la corbeille.`,
           confirmLabel: 'Supprimer',
           danger: true,
           onConfirm: () => run(api.deleteProfile(p.id), 'Profil supprimé'),
@@ -93,6 +98,7 @@ export function App() {
                       onScore={setScoreId}
                       onLaunch={onLaunch}
                       onEdit={(id) => setProfileModal({ editId: id })}
+                      onSheet={setSheetId}
                     />
                   )}
                   {view === 'proxies' && (
@@ -114,6 +120,8 @@ export function App() {
                       onConfirm={setConfirm}
                     />
                   )}
+                  {view === 'mail' && <MailView state={state} onOpenSheet={setSheetId} />}
+                  {view === 'parcels' && <ParcelsView state={state} />}
                   {view === 'settings' && <SettingsView state={state} onImportProfile={() => setImportProfile(true)} />}
                 </motion.div>
               </AnimatePresence>
@@ -132,6 +140,7 @@ export function App() {
           <ProxyFormModal open={proxyModal !== null} editId={proxyModal?.editId ?? null} state={state} onClose={() => setProxyModal(null)} onSaved={proxyModal?.onSaved} />
           <ImportProxiesModal open={importProxies} onClose={() => setImportProxies(false)} />
           <ExportModal id={exportId} state={state} onClose={() => setExportId(null)} />
+          <ProfileSheet id={sheetId} state={state} onClose={() => setSheetId(null)} />
           <ImportProfileModal open={importProfile} onClose={() => setImportProfile(false)} />
           <LaunchCheckPopover target={launch} state={state} onClose={() => setLaunch(null)} />
           <ConfirmDialog opts={confirm} onClose={() => setConfirm(null)} />

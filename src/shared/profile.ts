@@ -143,6 +143,11 @@ export function applyProfilePatch(p: Profile, patch: ProfilePatch, proxyTest: (p
     }
   }
   if (patch.auto !== undefined) p.auto = patch.auto
+  if (patch.identity !== undefined) {
+    // Champs vides retirés ; fiche vide = pas de fiche.
+    const id = Object.fromEntries(Object.entries(patch.identity).filter(([, v]) => v))
+    p.identity = Object.keys(id).length ? id : undefined
+  }
   if (p.auto && (patch.targetSite !== undefined || patch.proxyId !== undefined || patch.auto)) {
     Object.assign(p, autoSettings(p.targetSite, p.fingerprint.seed, proxyTest(p.proxyId)))
   }

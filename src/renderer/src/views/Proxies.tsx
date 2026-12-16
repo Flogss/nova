@@ -4,6 +4,7 @@ import { Globe, Loader2, Pencil, Plus, RefreshCw, Search, Trash2, Upload } from 
 import type { AppState, ProxyHealth, PublicProxy } from '../../../shared/types'
 import { MODE_LABEL, PROTOCOL_LABEL, proxyLabel, proxyLocation } from '../../../shared/derive'
 import { fmtDateTime, fmtMs } from '../../../shared/format'
+import { FRAUD_RISKY } from '../../../shared/constants'
 import { api, run, toast } from '../api'
 import { Button, EASE, Flag, IconButton, PageHeader, SearchInput, cx, gradient, type ConfirmOpts } from '../ui'
 import { ProxyTestBlock } from '../features/NewProfileModal'
@@ -22,7 +23,7 @@ const HEALTH: Record<ProxyHealth, { label: string; cls: string }> = {
   dead: { label: 'Injoignable', cls: 'bg-danger/12 text-danger border-danger/40' },
   untested: { label: 'Non testé', cls: 'bg-white/5 text-t3 border-white/10' },
 }
-const COLS = 'grid grid-cols-[minmax(0,2.2fr)_96px_70px_84px_118px_minmax(0,1.2fr)_96px] items-center gap-3'
+const COLS = 'grid grid-cols-[minmax(0,2.2fr)_96px_70px_84px_56px_118px_minmax(0,1.2fr)_96px] items-center gap-3'
 
 export function ProxiesView({ state, onAdd, onEdit, onImport, onConfirm }: Props) {
   const [q, setQ] = useState('')
@@ -92,6 +93,7 @@ export function ProxiesView({ state, onAdd, onEdit, onImport, onConfirm }: Props
             <span>Statut</span>
             <span>Vitesse</span>
             <span>Listes noires</span>
+            <span title="Score de fraude IPQualityScore (0–100)">Fraude</span>
             <span>IP de sortie</span>
             <span>Profil</span>
             <span />
@@ -135,6 +137,7 @@ export function ProxiesView({ state, onAdd, onEdit, onImport, onConfirm }: Props
                   </span>
                   <span className="text-xs tnum">{fmtMs(t?.latencyMs)}</span>
                   <span className="text-xs tnum">{verified.length ? `${verified.filter((b) => b.listed).length} / ${verified.length}` : '—'}</span>
+                  <span className={cx('text-xs tnum', (t?.fraudScore ?? 0) >= FRAUD_RISKY && 'text-danger font-semibold')}>{t?.fraudScore ?? '—'}</span>
                   <span className="text-xs tnum truncate">{t?.exitIp ?? '—'}</span>
                   <span className="min-w-0">
                     {owner ? (
@@ -195,6 +198,7 @@ function ProxyDetail({ p, testKey, onTested }: { p: PublicProxy; testKey: number
     ['Localisation', t?.ok ? proxyLocation(t) : undefined],
     ['ASN', t?.asn],
     ['FAI', t?.isp],
+    ['Score de fraude', t?.fraudScore != null ? `${t.fraudScore} / 100` : undefined],
     ['Fuseau', t?.timezone],
     ['Dernier test', t ? fmtDateTime(t.at) : undefined],
   ]

@@ -1,4 +1,4 @@
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -8,6 +8,8 @@ import type { AppEvent } from '../../src/shared/types'
 // Hôte factice : pas d'Electron, « chiffrement » réversible visible pour vérifier qu'il ne fuit pas.
 function fakeHost(dataDir: string) {
   const events: AppEvent[] = []
+  const picked: string[] = []
+  const trashed: string[] = []
   const host: Host = {
     dataDir, version: '0.0.0-test',
     seal: (s) => `x:${Buffer.from(s).toString('hex')}`,
@@ -16,8 +18,9 @@ function fakeHost(dataDir: string) {
     pushState: () => {}, pushEvent: (e) => events.push(e), showToast: () => {}, closeToast: () => {},
     saveFile: async () => undefined, openFile: async () => undefined, chooseChrome: async () => undefined,
     openPath: () => {}, openUrl: () => {}, popupMenu: () => {},
+    openFiles: async () => picked.splice(0), trashItem: async (p) => { trashed.push(p) },
   }
-  return { host, events }
+  return { host, events, picked, trashed }
 }
 const proxyInput = { protocol: 'http' as const, host: '203.0.113.9', port: 8080, username: 'u', password: 'motdepasse-secret', type: 'residential' as const, mode: 'static' as const }
 const cookies = { target: 100, generateOnCreate: false }
@@ -70,6 +73,39 @@ describe('cœur', () => {
       expect(s.proxies).toHaveLength(1)
       expect(s.profiles[0].proxyId).toBeUndefined()
       expect(s.profiles[0].groupId).toBeUndefined()
+    } finally {
+      await core.shutdown()
+    }
+  })
+
+  it('fiche, documents (sans écrasement, corbeille) et colis', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'feur-core-'))
+    const { host, picked, trashed } = fakeHost(dir)
+    const core = createCore(host)
+    try {
+      const p = await core.createProfile({ name: 'Fiche', cookies })
+      const u = await core.updateProfile(p.id, { identity: { firstName: 'Jean', lastName: '', email: 'jean@example.com' } })
+      expect(u.identity).toEqual({ firstName: 'Jean', email: 'jean@example.com' })
+      expect((await core.updateProfile(p.id, { identity: { firstName: '' } })).identity).toBeUndefined()
+
+      const src = join(dir, 'facture.pdf')
+      writeFileSync(src, 'pdf')
+      picked.push(src, src)
+      expect((await core.addDocuments(p.id)).map((d) => d.name).sort()).toEqual(['facture (2).pdf', 'facture.pdf'])
+      await expect(core.openDocument(p.id, '../db.json')).rejects.toThrow('invalide')
+      await expect(core.trashDocument('..', 'facture.pdf')).rejects.toThrow()
+      await core.trashDocument(p.id, 'facture.pdf')
+      expect(trashed).toEqual([join(dir, 'profiles', p.id, 'documents', 'facture.pdf')])
+
+      expect(await core.addParcels({ numbers: '1Z999AA10123456784, 1234567890\n1234567890', carrier: 'auto', profileId: p.id, note: 'Commande' })).toBe(2)
+      await expect(core.addParcels({ numbers: '1234567890', carrier: 'auto' })).rejects.toThrow('Aucun nouveau')
+      const parcels = (await core.getState()).parcels
+      expect(parcels.map((x) => [x.carrier, x.number, x.profileId])).toEqual([['ups', '1Z999AA10123456784', p.id], ['dhl', '1234567890', p.id]])
+
+      await core.deleteProfile(p.id)
+      expect(trashed.at(-1)).toBe(join(dir, 'profiles', p.id))
+      await core.deleteParcel(parcels[0].id)
+      expect((await core.getState()).parcels.map((x) => [x.number, x.profileId])).toEqual([['1234567890', undefined]])
     } finally {
       await core.shutdown()
     }

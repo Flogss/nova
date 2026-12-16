@@ -1,10 +1,10 @@
 import { useMemo, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { Cookie, Globe, Play, Plus, Search, X } from 'lucide-react'
+import { Cookie, Globe, IdCard, Play, Plus, Search, X } from 'lucide-react'
 import type { AppState, Profile, PublicProxy } from '../../../shared/types'
 import { proxyLabel } from '../../../shared/derive'
 import { api } from '../api'
-import { Button, Chip, EASE, LogoTile, PageHeader, ScoreRing, SearchInput, cx, gradient } from '../ui'
+import { Button, Chip, EASE, IconButton, LogoTile, PageHeader, ScoreRing, SearchInput, cx, gradient } from '../ui'
 
 interface Props {
   state: AppState
@@ -14,9 +14,10 @@ interface Props {
   onScore: (id: string) => void
   onLaunch: (id: string, rect: DOMRect) => void
   onEdit: (id: string) => void
+  onSheet: (id: string) => void
 }
 
-export function ProfilesView({ state, groupId, onClearGroup, onNew, onScore, onLaunch, onEdit }: Props) {
+export function ProfilesView({ state, groupId, onClearGroup, onNew, onScore, onLaunch, onEdit, onSheet }: Props) {
   const [q, setQ] = useState('')
   const proxies = useMemo(() => new Map(state.proxies.map((p) => [p.id, p])), [state.proxies])
   const group = groupId ? state.groups.find((g) => g.id === groupId) : undefined
@@ -70,6 +71,7 @@ export function ProfilesView({ state, groupId, onClearGroup, onNew, onScore, onL
                 onScore={onScore}
                 onLaunch={onLaunch}
                 onEdit={onEdit}
+                onSheet={onSheet}
               />
             ))}
           </AnimatePresence>
@@ -122,13 +124,14 @@ function StatusPill({ p, running }: { p: Profile; running: boolean }) {
   }
 }
 
-function ProfileCard({ p, proxy, running, onScore, onLaunch, onEdit }: {
+function ProfileCard({ p, proxy, running, onScore, onLaunch, onEdit, onSheet }: {
   p: Profile
   proxy?: PublicProxy
   running: boolean
   onScore: (id: string) => void
   onLaunch: (id: string, rect: DOMRect) => void
   onEdit: (id: string) => void
+  onSheet: (id: string) => void
 }) {
   const accelerated = p.status === 'generating' && p.warmup.mode === 'accelerated'
   const fp = p.fingerprint
@@ -171,6 +174,7 @@ function ProfileCard({ p, proxy, running, onScore, onLaunch, onEdit }: {
         </div>
         <div className="mt-auto pt-3.5 flex items-center justify-between gap-2">
           <span className="text-[11px] text-t3 truncate">{proxy ? proxyLabel(proxy) : 'Aucun proxy'}</span>
+          <IconButton icon={IdCard} label="Fiche et documents" onClick={() => onSheet(p.id)} className="ml-auto shrink-0 size-[26px]" />
           <button
             type="button"
             title={running ? 'Déjà lancé — afficher la fenêtre' : undefined}

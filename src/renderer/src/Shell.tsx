@@ -1,15 +1,17 @@
-import { BarChart3, Folder, Globe, Minus, Settings, Square, Users, X, type LucideIcon } from 'lucide-react'
+import { BarChart3, Folder, Globe, Mail, Minus, Package, Settings, Square, Users, X, type LucideIcon } from 'lucide-react'
 import type { AppState } from '../../shared/types'
 import { APP_NAME } from '../../shared/brand'
 import { LogoTile, NeonF, Wordmark, cx } from './ui'
 
-export type View = 'dashboard' | 'profiles' | 'proxies' | 'groups' | 'settings'
+export type View = 'dashboard' | 'profiles' | 'proxies' | 'groups' | 'mail' | 'parcels' | 'settings'
 
 const NAV: { id: View; label: string; icon: LucideIcon }[] = [
   { id: 'dashboard', label: 'Tableau de bord', icon: BarChart3 },
   { id: 'profiles', label: 'Profils', icon: Users },
   { id: 'proxies', label: 'Proxys', icon: Globe },
   { id: 'groups', label: 'Groupes', icon: Folder },
+  { id: 'mail', label: 'Mail', icon: Mail },
+  { id: 'parcels', label: 'Suivi', icon: Package },
   { id: 'settings', label: 'Réglages', icon: Settings },
 ]
 
@@ -34,7 +36,12 @@ export function TitleBar() {
 }
 
 export function Sidebar({ view, onNavigate, state }: { view: View; onNavigate: (v: View) => void; state: AppState }) {
-  const counts: Partial<Record<View, number>> = { profiles: state.profiles.length, proxies: state.proxies.length }
+  const counts: Partial<Record<View, number>> = {
+    profiles: state.profiles.length,
+    proxies: state.proxies.length,
+    mail: state.profiles.filter((p) => p.identity?.email).length,
+    parcels: state.parcels.length,
+  }
   return (
     <aside className="w-[220px] shrink-0 flex flex-col bg-side border-r border-white/7 px-3 pb-3">
       <div className="flex items-center gap-2.5 h-[60px] px-1.5">

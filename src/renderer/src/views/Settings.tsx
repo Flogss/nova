@@ -3,6 +3,7 @@ import { TriangleAlert, Download, FolderOpen, RefreshCw, Search } from 'lucide-r
 import type { AppState, Settings, SettingsPatch } from '../../../shared/types'
 import { SIGNATURE, TAGLINE } from '../../../shared/brand'
 import { clamp } from '../../../shared/format'
+import { FRAUD_RISKY } from '../../../shared/constants'
 import { api, run } from '../api'
 import { Button, LogoTile, PageHeader, Segmented, Toggle, Wordmark, cx, inputCls } from '../ui'
 
@@ -116,6 +117,9 @@ export function SettingsView({ state, onImportProfile }: { state: AppState; onIm
           </Row>
           <Row label="Clé API" desc="Facultative pour ip-api.com (quotas plus élevés), indispensable pour ipapi.is.">
             <TextField value={s.ipIntel.apiKey ?? ''} secret onCommit={(apiKey) => void save({ ipIntel: { ...s.ipIntel, apiKey: apiKey || undefined } })} />
+          </Row>
+          <Row label="Clé IPQualityScore" desc={`Gratuite sur ipqualityscore.com. Ajoute le score de fraude de l'IP (0 à 100) au test de proxy ; à partir de ${FRAUD_RISKY}, le proxy est jugé à risque.`}>
+            <TextField value={s.ipIntel.fraudKey ?? ''} secret onCommit={(fraudKey) => void save({ ipIntel: { ...s.ipIntel, fraudKey: fraudKey || undefined } })} />
           </Row>
           <Row label="Seuil de latence" desc="Au-delà, le proxy est jugé lent (ms).">
             <NumberField value={s.latencyWarnMs} min={50} max={5000} step={50} onCommit={(v) => void save({ latencyWarnMs: v })} />

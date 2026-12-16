@@ -314,12 +314,13 @@ function ProxySelect({ proxies, value, onChange, required, editId, onAdd }: {
   )
 }
 
-type TileKey = 'geo' | 'type' | 'latency' | 'blacklists'
+type TileKey = 'geo' | 'type' | 'latency' | 'blacklists' | 'fraud'
 const TILES: { key: TileKey; label: string }[] = [
   { key: 'geo', label: 'Pays' },
   { key: 'type', label: 'Type' },
   { key: 'latency', label: 'Vitesse' },
   { key: 'blacklists', label: 'Listes noires' },
+  { key: 'fraud', label: 'Fraude' },
 ]
 
 function tilesFromResult(r: ProxyTestResult): Partial<Record<TileKey, string>> {
@@ -330,6 +331,7 @@ function tilesFromResult(r: ProxyTestResult): Partial<Record<TileKey, string>> {
     type: r.detectedType ? PROXY_TYPE_TILE[r.detectedType] : undefined,
     latency: r.latencyMs != null ? fmtMs(r.latencyMs) : undefined,
     blacklists: verified.length ? `${verified.filter((b) => b.listed).length} / ${verified.length}` : undefined,
+    fraud: r.fraudScore != null ? `${r.fraudScore} / 100` : undefined,
   }
 }
 
@@ -395,7 +397,7 @@ export function ProxyTestBlock({ eventId, run: runTest, onDone }: { eventId: str
             )}
           </AnimatePresence>
         </div>
-        <div className="grid grid-cols-4 gap-1.5 mt-2">
+        <div className="grid grid-cols-5 gap-1.5 mt-2">
           {TILES.map(({ key, label }) => (
             <div key={key} className="rounded-lg bg-white/4 px-2 py-1.5 min-h-[44px]">
               {tiles[key] ? (

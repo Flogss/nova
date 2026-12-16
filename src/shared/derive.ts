@@ -34,3 +34,35 @@ export function proxyLocation(t?: ProxyTestResult): string {
   const name = t.countryName ?? countryName(t.country) ?? t.country
   return t.city ? `${name} · ${t.city}` : name
 }
+
+/** Âge révolu à la date `now` (date de naissance AAAA-MM-JJ), ou undefined si la date est vide ou invalide. */
+export function ageOn(birthDate: string | undefined, now = new Date()): number | undefined {
+  const m = birthDate?.match(/^(\d{4})-(\d{2})-(\d{2})$/)
+  if (!m) return undefined
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])]
+  const age = now.getFullYear() - y - (now.getMonth() + 1 < mo || (now.getMonth() + 1 === mo && now.getDate() < d) ? 1 : 0)
+  return age >= 0 && age < 150 ? age : undefined
+}
+
+export type Carrier = 'dhl' | 'ups'
+export const CARRIER_LABEL: Record<Carrier, string> = { dhl: 'DHL', ups: 'UPS' }
+
+/** UPS commence par « 1Z » + 16 caractères ; tout le reste est traité comme DHL. */
+const UPS = /^1Z[0-9A-Z]{16}$/
+export const detectCarrier = (n: string): Carrier => (UPS.test(n) ? 'ups' : 'dhl')
+
+/** Numéros de suivi d'un texte collé (lignes, espaces, virgules) : en majuscules, sans doublon.
+ *  Une ligne qui forme un numéro UPS une fois les espaces retirés (« 1Z 999 AA1 … ») compte pour un seul numéro. */
+export function parseTrackingNumbers(text: string): string[] {
+  const clean = (t: string) => t.replace(/[^0-9A-Za-z]/g, '').toUpperCase()
+  const out = text
+    .split(/[\n,;]+/)
+    .flatMap((line) => (UPS.test(clean(line)) ? [clean(line)] : line.split(/\s+/).map(clean)))
+    .filter((t) => t.length >= 8 && t.length <= 35 && /\d/.test(t))
+  return [...new Set(out)]
+}
+
+export const trackingUrl = (p: { carrier: Carrier; number: string }) =>
+  p.carrier === 'ups'
+    ? `https://www.ups.com/track?loc=fr_FR&tracknum=${encodeURIComponent(p.number)}`
+    : `https://www.dhl.com/fr-fr/home/tracking.html?tracking-id=${encodeURIComponent(p.number)}&submit=1`

@@ -1,9 +1,10 @@
 import { ProxyAgent, fetch, type Dispatcher } from 'undici'
 import type { ProxyTestResult, ProxyTestStep, ProxyType } from '../../shared/types'
+import { FRAUD_RISKY } from '../../shared/constants'
 import { PROXY_TYPE_TILE, proxyLocation } from '../../shared/derive'
 import { fmtMs } from '../../shared/format'
 import { checkDnsbl } from './dnsbl'
-import { lookupIp } from './ipintel'
+import { lookupFraudScore, lookupIp } from './ipintel'
 import { openRelay, type Upstream } from './relay'
 
 const STEP_MS = 8000
@@ -13,6 +14,8 @@ const LATENCY_URL = 'https://www.gstatic.com/generate_204'
 export interface TestOpts {
   provider: 'ip-api' | 'ipapi.is'
   apiKey?: string
+  /** Clé IPQualityScore : sans clé, pas de score de fraude. */
+  fraudKey?: string
   latencyWarnMs: number
   /** Pays attendu (profil ou site cible) : un autre pays rend le proxy « risqué ». */
   requiredCountry?: string
@@ -39,7 +42,7 @@ async function measureLatency(agent: Dispatcher, signal: AbortSignal): Promise<n
 }
 
 /**
- * Test complet via un relais local : géolocalisation (échec = proxy mort), type, latence, listes noires, verdict.
+ * Test complet via un relais local : géolocalisation (échec = proxy mort), type, latence, listes noires, score de fraude, verdict.
  * Chaque étape émet « running » puis « ok »/« fail » pour l'affichage en direct.
  */
 export async function runProxyTest(u: Upstream, declared: ProxyType, o: TestOpts): Promise<ProxyTestResult> {
@@ -94,9 +97,22 @@ export async function runProxyTest(u: Upstream, declared: ProxyType, o: TestOpts
     const listed = verified.filter((b) => b.listed)
     o.emit('blacklists', 'ok', `${listed.length} / ${verified.length}`)
 
+    o.emit('fraud', 'running')
+    if (!o.fraudKey) o.emit('fraud', 'ok', 'sans clé')
+    else {
+      try {
+        r.fraudScore = await lookupFraudScore(agent, o.fraudKey, info.ip, stepSignal())
+        o.emit('fraud', 'ok', `${r.fraudScore} / 100`)
+      } catch (e) {
+        // Clé refusée, quota épuisé… : on le signale sans rendre le proxy « à risque ».
+        o.emit('fraud', 'ok', `indisponible : ${e instanceof Error ? e.message : String(e)}`)
+      }
+    }
+
     if (listed.length) r.reasons.push(`IP listée : ${listed.map((b) => b.zone).join(', ')}`)
     if (r.latencyMs != null && r.latencyMs > o.latencyWarnMs) r.reasons.push(`Latence élevée (${fmtMs(r.latencyMs)})`)
     if (r.detectedType === 'datacenter') r.reasons.push('IP de datacenter détectée')
+    if (r.fraudScore != null && r.fraudScore >= FRAUD_RISKY) r.reasons.push(`Score de fraude élevé (${r.fraudScore}/100)`)
     if (o.requiredCountry && r.country !== o.requiredCountry) r.reasons.push(`Pays de sortie ${r.country ?? '?'} ≠ ${o.requiredCountry}`)
     r.health = r.reasons.length ? 'risky' : 'healthy'
     o.emit('verdict', 'ok', r.health)
