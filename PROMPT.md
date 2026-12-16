@@ -1196,3 +1196,27 @@ Tout est vert → lancement (§8.5), puis contrôles après lancement (§8.7) et
 - **Préférences** : §8.3.
 - **Options Patchright** : `executablePath`, `headless: false`, `viewport: null`, `proxy.server = relais`, `timezoneId`, `geolocation`, `env.TZ`. Rien d'autre.
 - **Zones DNSBL** : `zen.spamhaus.org`, `bl.spamcop.net`, `dnsbl.dronebl.org`, `dnsbl-1.uceprotect.net`.
+
+## 21. Ajouts après la vidéo
+
+### 21.1 Fiche et documents par profil
+- **Fiche** (`Profile.identity`, facultative) : nom, prénom, date de naissance `AAAA-MM-JJ` (âge révolu calculé par `ageOn`), lieu de naissance, adresse, mail, téléphone. Validée côté main par `IdentityInputZ` (mail, téléphone, date) ; un champ vidé est retiré, une fiche vide disparaît. Simple stockage : rien n'est rempli automatiquement sur les sites.
+- **Documents** : copiés dans `profiles/<id>/documents` (dialogue natif, sélection multiple), jamais écrasés (« nom (2).ext »), ouverts avec l'application par défaut, retirés vers la corbeille. Noms validés (`DocNameZ` : pas de `/`, `\`, ni point initial).
+- Accès : bouton fiche sur chaque carte, menu du profil « Fiche et documents », onglet Mail.
+- Export / import : la fiche et les documents voyagent dans le fichier chiffré.
+- Suppression d'un profil : son dossier part dans la corbeille (`shell.trashItem`).
+
+### 21.2 Onglet Mail
+- Liste des profils dont la fiche a un mail ; « Relier un profil… » ouvre la fiche d'un profil sans mail.
+- « Ouvrir Outlook » : `openInProfile(id, 'https://outlook.live.com/mail/0/')` lance le profil si besoin (contrôles §13), attend les contrôles anti-fuite et n'ouvre l'onglet que s'ils passent. Refusé si un robot ou un transfert utilise le profil.
+- La connexion au compte se fait à la main, une fois, dans le profil. Pas de lecture des mails par l'application.
+
+### 21.3 Onglet Suivi
+- Numéros collés (lignes, virgules, espaces) : `parseTrackingNumbers` (8 à 35 caractères, au moins un chiffre, sans doublon ; une ligne « 1Z 999 AA1 … » compte pour un seul numéro UPS).
+- Transporteur : « Auto » (`1Z` + 16 caractères = UPS, sinon DHL), DHL ou UPS. Profil et note facultatifs. Un numéro déjà suivi est ignoré.
+- « Suivre » ouvre la page du transporteur dans le navigateur par défaut (`trackingUrl`). Pas de statut ni de clé d'API.
+
+### 21.4 Score de fraude de l'IP
+- Étape « fraud » du test de proxy (§9), après les listes noires : IPQualityScore (`/api/json/ip/<clé>/<ip>?strictness=1&allow_public_access_points=true`), interrogé à travers le relais du proxy testé.
+- Clé gratuite dans Réglages → Test de proxy → « Clé IPQualityScore ». Sans clé : tuile « sans clé ». Clé refusée ou quota épuisé : tuile « indisponible », verdict inchangé.
+- Score ≥ `FRAUD_RISKY` (75) : raison « Score de fraude élevé », proxy « à risque ». Affiché en tuile, dans la colonne « Fraude » des proxys (rouge au-delà du seuil) et dans le détail.
