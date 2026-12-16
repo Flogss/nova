@@ -1,0 +1,544 @@
+// API simulée du mode démo web (`npm run dev:web`). Jamais incluse dans le build Electron (__WEB_DEMO__ = false).
+// Elle implémente exactement l'interface Api en mémoire, avec les données et le rythme de la vidéo (PROMPT.md §7.13, §20.2).
+import type {
+  Api, AppEvent, AppState, CardColor, CountryCode, EngineInfo, Group, LaunchCheck, LiveLeak, Profile, Proxy, ProxyInput,
+  ProxyMode, ProxyTestResult, ProxyTestStep, ProxyType, PublicProxy, Session, Settings,
+} from '../../shared/types'
+import { DEFAULT_SETTINGS, DNSBL_ZONES } from '../../shared/constants'
+import { COUNTRIES, countryName } from '../../shared/countries'
+import { PROXY_TYPE_TILE, colorForIndex, initialsOf, proxyLocation } from '../../shared/derive'
+import { fmtMs } from '../../shared/format'
+import { resolveSite } from '../../shared/presets'
+import { applyProfilePatch, autoSettings, expectedChecks, makeProfile, pickWindow } from '../../shared/profile'
+import { parseProxyList } from '../../shared/proxyparse'
+import { mulberry32, uniqueSeed } from '../../shared/random'
+import { computeScore } from '../../shared/score'
+import { computeDashboard } from '../../shared/stats'
+
+const DAY = 86_400_000
+const HOUR = 3_600_000
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+const nowIso = () => new Date().toISOString()
+const domains = (n: number) => Array.from({ length: n }, (_, i) => `site${i + 1}.example`)
+
+type MockProxy = Proxy & { password?: string }
+
+// Valeurs d'affichage de démo (ASN / FAI publics), IP de sortie dans les plages de documentation RFC 5737.
+const ISP: Record<string, [string, string]> = {
+  Paris: ['AS3215', 'Orange S.A.'], Berlin: ['AS3320', 'Deutsche Telekom AG'], Dallas: ['AS21928', 'T-Mobile USA'],
+  Londres: ['AS5089', 'Virgin Media'], Milan: ['AS3269', 'Telecom Italia'], Madrid: ['AS12430', 'Vodafone España'],
+  Rome: ['AS3269', 'Telecom Italia'], Amsterdam: ['AS1136', 'KPN B.V.'], Manchester: ['AS2856', 'British Telecommunications'],
+  Stockholm: ['AS3301', 'Telia Company'], Zurich: ['AS3303', 'Swisscom'],
+}
+
+// id, type, mode, ville, pays, IP de sortie, latence, signalé comme proxy, fuseau (si différent du pays)
+const PROXY_SEED: [string, ProxyType, ProxyMode, string, CountryCode, string, number, boolean, string?][] = [
+  ['px-bf', 'residential', 'static', 'Paris', 'FR', '192.0.2.24', 72, true],
+  ['px-cu', 'mobile', 'rotating', 'Dallas', 'US', '198.51.100.71', 210, false, 'America/Chicago'],
+  ['px-md', 'residential', 'static', 'Berlin', 'DE', '192.0.2.88', 62, false],
+  ['px-au', 'isp', 'static', 'Londres', 'GB', '198.51.100.19', 95, false],
+  ['px-ri', 'residential', 'static', 'Milan', 'IT', '192.0.2.140', 180, false],
+  ['px-pe', 'mobile', 'static', 'Madrid', 'ES', '198.51.100.203', 240, true],
+  ['px-f1', 'residential', 'static', 'Paris', 'FR', '203.0.113.7', 84, true],
+  ['px-f2', 'residential', 'static', 'Berlin', 'DE', '203.0.113.31', 91, false],
+  ['px-f3', 'mobile', 'rotating', 'Dallas', 'US', '203.0.113.58', 196, false, 'America/Chicago'],
+  ['px-f4', 'residential', 'static', 'Rome', 'IT', '203.0.113.77', 132, false],
+  ['px-f5', 'residential', 'static', 'Amsterdam', 'NL', '203.0.113.102', 70, false],
+  ['px-f6', 'isp', 'static', 'Manchester', 'GB', '203.0.113.129', 88, false],
+  ['px-f7', 'residential', 'static', 'Stockholm', 'SE', '203.0.113.164', 118, false],
+  ['px-f8', 'mobile', 'static', 'Zurich', 'CH', '203.0.113.201', 143, false],
+]
+
+// id, nom, teinte, OS, écran, proxy, site, cookies, domaines, âge (j), sessions, groupe, dernière activité (ms)
+const PROFILE_SEED: [string, string, CardColor, string, [number, number], string, string | undefined, number, number, number, number, string | undefined, number][] = [
+  ['bf', 'Boutique FR 01', 'blue', 'Windows 11', [1920, 1080], 'px-bf', 'vinted.fr', 210, 30, 6, 3, 'g-ecom', 5 * 60_000],
+  ['cu', 'Compte US 02', 'violet', 'Windows 10', [1536, 864], 'px-cu', 'amazon.com', 240, 30, 7, 3, 'g-ecom', 3 * HOUR],
+  ['md', 'Marketplace DE', 'green', 'Windows 11', [2560, 1440], 'px-md', 'amazon.de', 150, 18, 2, 2, 'g-ecom', 20 * 60_000],
+  ['au', 'Ads UK 03', 'amber', 'Windows 11', [1366, 768], 'px-au', undefined, 210, 24, 6, 3, 'g-ads', 26 * HOUR],
+  ['ri', 'Revente IT', 'pink', 'Windows 10', [1920, 1200], 'px-ri', 'vinted.it', 180, 24, 3, 3, 'g-ecom', 7 * HOUR],
+  ['pe', 'Perso ES 01', 'cyan', 'Windows 11', [1680, 1050], 'px-pe', undefined, 210, 30, 4, 3, undefined, 2 * DAY],
+]
+
+function testResult(type: ProxyType, city: string, country: CountryCode, ip: string, latencyMs: number, flagged: boolean, tz?: string, at = nowIso()): ProxyTestResult {
+  const c = COUNTRIES[country]
+  const [asn, isp] = ISP[city] ?? ['AS64500', 'Opérateur de démo']
+  const dc = type === 'datacenter'
+  return {
+    at, ok: true, health: dc ? 'risky' : 'healthy', latencyMs, exitIp: ip, country, countryName: c.name, city,
+    timezone: tz ?? c.tz, lat: c.capital[0], lon: c.capital[1], asn, isp, detectedType: type, flaggedAsProxy: flagged,
+    blacklists: DNSBL_ZONES.map((zone) => ({ zone, listed: false })),
+    reasons: dc ? ['IP de datacenter : facilement repérée par les sites.'] : [],
+  }
+}
+
+const randIp = () => `203.0.113.${10 + Math.floor(Math.random() * 240)}`
+
+export function createMockApi(): Api {
+  const now = Date.now()
+  const engine: EngineInfo = {
+    found: true, version: '150.0.7737.62', major: 150, os: 'windows', osLabel: 'Windows 11',
+    path: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+  }
+  const settings: Settings = structuredClone(DEFAULT_SETTINGS)
+  const stateSubs = new Set<(s: AppState) => void>()
+  const eventSubs = new Set<(e: AppEvent) => void>()
+  const scripted = new Map<string, number>()
+  const running: string[] = ['bf', 'md']
+  const leaks: Record<string, LiveLeak> = {}
+
+  const proxies: MockProxy[] = PROXY_SEED.map(([id, type, mode, city, country, ip, ms, flagged, tz], i) => ({
+    id, protocol: 'socks5', host: `${country.toLowerCase()}${i + 1}.proxy.example`, port: 1080, username: 'demo', password: 'demo',
+    type, mode, label: city, lastTest: testResult(type, city, country, ip, ms, flagged, tz, new Date(now - 2 * HOUR).toISOString()),
+    ipHistory: [3 * DAY, DAY, 2 * HOUR].map((ago) => ({ ip, at: new Date(now - ago).toISOString() })),
+    rotationUrl: mode === 'rotating' ? 'https://rotation.proxy.example/next' : undefined,
+    createdAt: new Date(now - 9 * DAY).toISOString(),
+  }))
+  const groups: Group[] = [
+    { id: 'g-ecom', name: 'E-commerce', color: 'blue', createdAt: new Date(now - 10 * DAY).toISOString() },
+    { id: 'g-ads', name: 'Publicité', color: 'amber', createdAt: new Date(now - 10 * DAY).toISOString() },
+  ]
+
+  const proxyById = (id?: string) => (id ? proxies.find((x) => x.id === id) : undefined)
+  const owner = (proxyId: string) => profiles.find((p) => p.proxyId === proxyId)
+  const seeds = () => profiles.map((p) => p.fingerprint.seed)
+
+  const profiles: Profile[] = []
+  for (const [id, name, color, osLabel, [sw, sh], proxyId, site, cookies, nDomains, days, sessions, groupId, ago] of PROFILE_SEED) {
+    const seed = uniqueSeed(seeds())
+    const test = proxyById(proxyId)?.lastTest
+    const resolved = site ? resolveSite(site) : null
+    const created = new Date(now - days * DAY - HOUR).toISOString()
+    const auto = autoSettings(resolved?.domain, seed, test)
+    profiles.push({
+      id, name, initials: initialsOf(name), color, groupId,
+      targetSite: resolved?.domain, presetId: resolved?.presetId, proxyId, ...auto, auto: true,
+      fingerprint: {
+        seed, noise: true, os: 'windows', osLabel, browserMajor: 150, screen: { width: sw, height: sh },
+        window: pickWindow(mulberry32(seed ^ 0x9e3779b9), { width: sw, height: sh - 40 }),
+      },
+      cookies: { target: 300, count: cookies, generateOnCreate: true },
+      warmup: { enabled: true, sessions, lastAt: new Date(now - ago).toISOString(), mode: 'normal', finishedAt: created },
+      visitedDomains: domains(nDomains),
+      status: 'ready',
+      lastLeakCheck: { at: new Date(now - ago).toISOString(), exitIp: test?.exitIp, webrtcLeak: false, timezoneSeen: auto.timezone, languageSeen: auto.locale, webdriver: false },
+      createdAt: created, updatedAt: new Date(now - ago).toISOString(), lastLaunchedAt: new Date(now - ago).toISOString(), lastActivityAt: new Date(now - ago).toISOString(),
+    })
+  }
+
+  // Sessions des 7 derniers jours : 21, 26, 23, 31, 29, 36, 42 (aujourd'hui en dernier).
+  const sessions: Session[] = []
+  const today = new Date(now)
+  ;[21, 26, 23, 31, 29, 36, 42].forEach((n, k) => {
+    const start = new Date(today.getFullYear(), today.getMonth(), today.getDate() - (6 - k)).getTime()
+    const span = k === 6 ? Math.max(60_000, now - start) : DAY
+    for (let i = 0; i < n; i++) {
+      const at = start + Math.floor(((i + 0.5) / n) * span)
+      sessions.push({
+        id: `s${k}-${i}`, profileId: PROFILE_SEED[(i + k) % PROFILE_SEED.length]![0], kind: i % 3 ? 'warmup' : 'manual',
+        startedAt: new Date(at).toISOString(), endedAt: new Date(at + 8 * 60_000).toISOString(),
+      })
+    }
+  })
+
+  const leakSteps = (p: Profile, status: 'pending' | 'ok'): LiveLeak['steps'] => [
+    { key: 'ip', label: 'Adresse IP', value: proxyLocation(proxyById(p.proxyId)?.lastTest), status },
+    { key: 'timezone', label: 'Fuseau', value: p.timezone, status },
+    { key: 'language', label: 'Langue', value: p.locale, status },
+    { key: 'webrtc', label: 'WebRTC', value: 'protégé', status },
+    { key: 'fingerprint', label: 'Empreinte', value: p.fingerprint.noise ? 'unique' : 'réelle', status },
+  ]
+  for (const id of running) {
+    const p = profiles.find((x) => x.id === id)
+    if (p) leaks[id] = { steps: leakSteps(p, 'ok'), done: true, ok: true }
+  }
+
+  // ---------- état ----------
+
+  const scoreOf = (p: Profile) =>
+    scripted.get(p.id) ??
+    computeScore(p, proxyById(p.proxyId), {
+      seedUnique: profiles.filter((x) => x.fingerprint.seed === p.fingerprint.seed).length === 1,
+      proxyShared: false,
+      installedMajor: engine.major,
+    }).total
+
+  const pub = (p: MockProxy): PublicProxy => {
+    const { password, passwordEnc: _enc, ...rest } = p
+    return { ...rest, hasPassword: !!password, assignedProfileId: owner(p.id)?.id }
+  }
+
+  function snapshot(): AppState {
+    for (const p of profiles) p.score = scoreOf(p)
+    return structuredClone({
+      profiles, proxies: proxies.map(pub), groups, settings, running, engine,
+      license: { plan: settings.license.plan, used: profiles.length, max: settings.license.maxProfiles },
+      leaks, dataDir: 'C:\\Users\\demo\\AppData\\Roaming\\Nova AntiDetect', version: '1.0.0',
+    })
+  }
+
+  let pushTimer: ReturnType<typeof setTimeout> | undefined
+  function push() {
+    if (pushTimer) return
+    pushTimer = setTimeout(() => {
+      pushTimer = undefined
+      const s = snapshot()
+      stateSubs.forEach((f) => f(s))
+    }, 30)
+  }
+  const emit = (e: AppEvent) => eventSubs.forEach((f) => f(e))
+  const toast = (level: 'success' | 'info' | 'error', message: string) => emit({ type: 'toast', level, message })
+
+  const mustProfile = (id: string) => {
+    const p = profiles.find((x) => x.id === id)
+    if (!p) throw new Error('Profil introuvable')
+    return p
+  }
+  const mustProxy = (id: string) => {
+    const p = proxyById(id)
+    if (!p) throw new Error('Proxy introuvable')
+    return p
+  }
+  const realign = (p: Profile) => Object.assign(p, autoSettings(p.targetSite, p.fingerprint.seed, proxyById(p.proxyId)?.lastTest))
+
+  // ---------- simulations ----------
+
+  async function simulateTest(eventId: string, r: ProxyTestResult): Promise<ProxyTestResult> {
+    const verified = r.blacklists.filter((b) => b.listed !== null)
+    const steps: [ProxyTestStep, string][] = r.ok
+      ? [
+          ['geo', proxyLocation(r)],
+          ['type', r.detectedType ? PROXY_TYPE_TILE[r.detectedType] : '—'],
+          ['latency', fmtMs(r.latencyMs)],
+          ['blacklists', `${verified.filter((b) => b.listed).length} / ${verified.length}`],
+        ]
+      : []
+    for (const [step, value] of steps) {
+      emit({ type: 'proxy-test-step', proxyId: eventId, step, status: 'running' })
+      await sleep(350)
+      emit({ type: 'proxy-test-step', proxyId: eventId, step, status: 'ok', value })
+    }
+    if (!r.ok) await sleep(900)
+    emit({ type: 'proxy-test-step', proxyId: eventId, step: 'verdict', status: r.ok ? 'ok' : 'fail', value: r.health })
+    return { ...r, at: nowIso() }
+  }
+
+  /** Proxy ajouté pendant la démo : résultat plausible (pays déduit du libellé, sinon France). */
+  function fakeResult(type: ProxyType, label?: string): ProxyTestResult {
+    const known = PROXY_SEED.find((s) => s[3].toLowerCase() === label?.trim().toLowerCase())
+    const country = known?.[4] ?? 'FR'
+    return testResult(type, label?.trim() || COUNTRIES[country].city, country, randIp(), 60 + Math.floor(Math.random() * 160), false, known?.[8])
+  }
+
+  async function generate(p: Profile) {
+    p.status = 'generating'
+    p.warmup.mode = 'accelerated'
+    const px = proxyById(p.proxyId)
+    const t0 = Date.now()
+    // Score final réel une fois la génération terminée (âge simulé de 4 j et 3 sessions, §7.13).
+    const finalP = structuredClone(p)
+    Object.assign(finalP, { visitedDomains: domains(30), createdAt: new Date(t0 - 4 * DAY).toISOString(), lastLeakCheck: { at: nowIso(), webrtcLeak: false, webdriver: false } })
+    finalP.cookies.count = finalP.cookies.target
+    finalP.warmup.sessions = 3
+    const final = scoreOf(finalP)
+    const start = Math.min(52, final)
+    for (;;) {
+      await sleep(120)
+      if (!profiles.includes(p)) return
+      const t = Math.min(1, (Date.now() - t0) / 6500)
+      p.cookies.count = Math.round(p.cookies.target * t)
+      scripted.set(p.id, Math.round(start + (final - start) * t))
+      push()
+      if (t >= 1) break
+    }
+    const at = nowIso()
+    Object.assign(p, {
+      status: 'ready', visitedDomains: domains(30), createdAt: new Date(t0 - 4 * DAY).toISOString(), updatedAt: at, lastActivityAt: at,
+      lastLeakCheck: { at, exitIp: px?.lastTest?.exitIp, webrtcLeak: false, timezoneSeen: p.timezone, languageSeen: p.locale, webdriver: false },
+    })
+    p.warmup = { ...p.warmup, sessions: 3, lastAt: at, finishedAt: at }
+    scripted.delete(p.id)
+    sessions.push({ id: `gen-${p.id}`, profileId: p.id, kind: 'generation', startedAt: new Date(t0).toISOString(), endedAt: at })
+    push()
+    toast('success', `${p.name} : ${p.cookies.target} cookies générés`)
+  }
+
+  async function warm(p: Profile) {
+    if (p.status !== 'ready') return
+    p.status = 'warming'
+    push()
+    await sleep(4000)
+    if (!profiles.includes(p) || p.status !== 'warming') return
+    const at = nowIso()
+    p.status = 'ready'
+    p.warmup = { ...p.warmup, sessions: p.warmup.sessions + 1, lastAt: at, mode: 'normal' }
+    p.cookies.count = Math.min(p.cookies.target, p.cookies.count + 25)
+    p.visitedDomains = domains(Math.min(30, p.visitedDomains.length + 4))
+    p.lastActivityAt = at
+    sessions.push({ id: `w-${Date.now()}`, profileId: p.id, kind: 'warmup', startedAt: at, endedAt: at })
+    push()
+  }
+
+  async function liveLeakCheck(p: Profile) {
+    leaks[p.id] = { steps: leakSteps(p, 'pending'), done: false, ok: false }
+    push()
+    for (let i = 0; i < 5; i++) {
+      await sleep(420)
+      const l = leaks[p.id]
+      if (!l) return
+      l.steps[i]!.status = 'ok'
+      push()
+    }
+    const l = leaks[p.id]
+    if (l) Object.assign(l, { done: true, ok: true })
+    push()
+  }
+
+  function addRaw(input: ProxyInput): MockProxy {
+    const px: MockProxy = {
+      id: `px-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+      protocol: input.protocol, host: input.host, port: input.port, username: input.username, password: input.password,
+      type: input.type, mode: input.mode, label: input.label, rotationUrl: input.rotationUrl || undefined,
+      ipHistory: [], createdAt: nowIso(),
+    }
+    proxies.push(px)
+    return px
+  }
+
+  // ---------- API ----------
+
+  const api: Api = {
+    getState: async () => snapshot(),
+    onState(cb) {
+      stateSubs.add(cb)
+      return () => stateSubs.delete(cb)
+    },
+    onEvent(cb) {
+      eventSubs.add(cb)
+      return () => eventSubs.delete(cb)
+    },
+
+    async createProfile(input) {
+      if (profiles.length >= settings.license.maxProfiles) throw new Error('Limite de la licence atteinte')
+      const px = proxyById(input.proxyId)
+      if (input.proxyId && (!px || owner(px.id))) throw new Error('Ce proxy est déjà attribué à un autre profil')
+      const p = makeProfile(input, {
+        id: `p-${Date.now().toString(36)}`, now: new Date(), index: profiles.length, seed: uniqueSeed(seeds()),
+        proxyTest: px?.lastTest, engine, screen: { width: 1920, height: 1080 }, workArea: { width: 1920, height: 1040 },
+        noiseDefault: settings.noiseDefault,
+      })
+      profiles.push(p)
+      if (input.cookies.generateOnCreate) void generate(p)
+      push()
+      return structuredClone(p)
+    },
+    async updateProfile(id, patch) {
+      const p = mustProfile(id)
+      if (patch.proxyId) {
+        const o = owner(patch.proxyId)
+        if (o && o.id !== id) throw new Error('Ce proxy est déjà attribué à un autre profil')
+      }
+      applyProfilePatch(p, patch, (pid) => proxyById(pid)?.lastTest)
+      push()
+      return structuredClone(p)
+    },
+    async deleteProfile(id) {
+      const i = profiles.findIndex((p) => p.id === id)
+      if (i >= 0) profiles.splice(i, 1)
+      const r = running.indexOf(id)
+      if (r >= 0) running.splice(r, 1)
+      delete leaks[id]
+      push()
+    },
+    async regenerateFingerprint(id) {
+      const p = mustProfile(id)
+      p.fingerprint.seed = uniqueSeed(seeds())
+      p.updatedAt = nowIso()
+      push()
+      return structuredClone(p)
+    },
+    async launchProfile(id) {
+      const p = mustProfile(id)
+      if (running.includes(id)) return { launched: true, checks: [] }
+      const px = proxyById(p.proxyId)
+      const t = px?.lastTest
+      const req = p.targetSite ? resolveSite(p.targetSite)?.country : undefined
+      const checks: LaunchCheck[] = expectedChecks(p, px, engine)
+      const fail = (c: LaunchCheck, detail: string, fix?: LaunchCheck['fix']) => {
+        Object.assign(c, { status: 'fail', detail, fix })
+        emit({ type: 'launch-check', id, check: { ...c } })
+        return { launched: false, checks: structuredClone(checks) }
+      }
+      for (const c of checks) {
+        c.status = 'running'
+        emit({ type: 'launch-check', id, check: { ...c } })
+        await sleep(260)
+        if (c.key === 'proxy' && !px) return fail(c, 'Aucun proxy attribué à ce profil.', 'changeProxy')
+        if (c.key === 'proxy' && (!t?.ok || t.health === 'dead')) return fail(c, 'Proxy injoignable.', 'changeProxy')
+        if (c.key === 'site' && req && t?.country !== req) return fail(c, `Le site exige une IP ${COUNTRIES[req].name} (proxy : ${countryName(t?.country) ?? 'inconnu'}).`, 'changeProxy')
+        if (c.key === 'timezone' && t?.timezone && p.timezone !== t.timezone) return fail(c, `Fuseau du proxy : ${t.timezone}.`, 'alignSettings')
+        c.status = 'ok'
+        emit({ type: 'launch-check', id, check: { ...c } })
+      }
+      const at = nowIso()
+      running.push(id)
+      Object.assign(p, { lastLaunchedAt: at, lastActivityAt: at })
+      sessions.push({ id: `m-${Date.now()}`, profileId: id, kind: 'manual', startedAt: at })
+      void liveLeakCheck(p)
+      push()
+      return { launched: true, checks: structuredClone(checks) }
+    },
+    async stopProfile(id) {
+      const r = running.indexOf(id)
+      if (r >= 0) running.splice(r, 1)
+      delete leaks[id]
+      push()
+    },
+    async focusProfile() {
+      toast('info', 'Fenêtre du profil au premier plan')
+    },
+    async getScore(id) {
+      const p = mustProfile(id)
+      return computeScore(p, proxyById(p.proxyId), { seedUnique: profiles.filter((x) => x.fingerprint.seed === p.fingerprint.seed).length === 1, proxyShared: false, installedMajor: engine.major })
+    },
+    async startWarmup(id) {
+      void warm(mustProfile(id))
+    },
+    async cancelWarmup(id) {
+      const p = mustProfile(id)
+      if (p.status === 'warming') p.status = 'ready'
+      push()
+    },
+    async applyFix(id, fix) {
+      const p = mustProfile(id)
+      switch (fix) {
+        case 'changeProxy':
+          emit({ type: 'open-edit', id })
+          return
+        case 'testProxy':
+          if (p.proxyId) await api.testProxy(p.proxyId)
+          return
+        case 'warmup':
+          void warm(p)
+          return
+        case 'alignSettings':
+          p.auto = true
+          realign(p)
+          break
+        case 'enableNoise':
+          p.fingerprint.noise = true
+          break
+        case 'regenerateFingerprint':
+          p.fingerprint.seed = uniqueSeed(seeds())
+          break
+      }
+      p.updatedAt = nowIso()
+      push()
+    },
+    async exportProfile(id) {
+      const p = mustProfile(id)
+      if (running.includes(id)) throw new Error("Arrêtez le profil avant de l'exporter")
+      await sleep(600)
+      return { path: `C:\\Users\\demo\\Documents\\${p.name}.novaprofile` }
+    },
+    async importProfile() {
+      throw new Error("Import disponible dans l'application de bureau")
+    },
+
+    async addProxy(input) {
+      const px = addRaw(input)
+      push()
+      return pub(px)
+    },
+    async updateProxy(id, input) {
+      const px = mustProxy(id)
+      Object.assign(px, {
+        protocol: input.protocol, host: input.host, port: input.port, username: input.username, type: input.type, mode: input.mode,
+        label: input.label, rotationUrl: input.rotationUrl || undefined,
+      })
+      if (input.password !== undefined) px.password = input.password
+      push()
+      return pub(px)
+    },
+    async deleteProxy(id) {
+      const i = proxies.findIndex((x) => x.id === id)
+      if (i >= 0) proxies.splice(i, 1)
+      for (const p of profiles) if (p.proxyId === id) p.proxyId = undefined
+      push()
+    },
+    async importProxies(text, defaults) {
+      const { items, errors } = parseProxyList(text)
+      const ids = items.map(
+        (it) =>
+          addRaw({ protocol: it.protocol ?? defaults.protocol, host: it.host, port: it.port, username: it.username, password: it.password, type: defaults.type, mode: defaults.mode }).id,
+      )
+      push()
+      return { added: ids.length, ids, errors }
+    },
+    async testProxy(id) {
+      const px = mustProxy(id)
+      const base = px.lastTest ?? fakeResult(px.type, px.label)
+      const r = await simulateTest(id, base)
+      px.lastTest = r
+      if (r.exitIp) px.ipHistory = [...px.ipHistory, { ip: r.exitIp, at: r.at }].slice(-10)
+      push()
+      return r
+    },
+    async testProxyDraft(input) {
+      return simulateTest('draft', fakeResult(input.type, input.label))
+    },
+    async rotateProxyIp(id) {
+      const px = mustProxy(id)
+      await sleep(700)
+      const base = px.lastTest ?? fakeResult(px.type, px.label)
+      const r: ProxyTestResult = { ...base, exitIp: randIp(), at: nowIso() }
+      px.lastTest = r
+      px.ipHistory = [...px.ipHistory, { ip: r.exitIp!, at: r.at }].slice(-10)
+      push()
+      return r
+    },
+
+    resolveSite: async (input) => resolveSite(input),
+
+    async createGroup(name) {
+      const g: Group = { id: `g-${Date.now().toString(36)}`, name: name.trim(), color: colorForIndex(groups.length), createdAt: nowIso() }
+      groups.push(g)
+      push()
+      return g
+    },
+    async updateGroup(id, patch) {
+      const g = groups.find((x) => x.id === id)
+      if (!g) throw new Error('Groupe introuvable')
+      if (patch.name) g.name = patch.name.trim()
+      if (patch.color) g.color = patch.color
+      push()
+      return { ...g }
+    },
+    async deleteGroup(id) {
+      const i = groups.findIndex((g) => g.id === id)
+      if (i >= 0) groups.splice(i, 1)
+      for (const p of profiles) if (p.groupId === id) p.groupId = undefined
+      push()
+    },
+    async updateSettings(patch) {
+      Object.assign(settings, patch)
+      push()
+      return structuredClone(settings)
+    },
+    redetectChrome: async () => engine,
+    chooseChromePath: async () => null,
+    async openDataFolder() {
+      toast('info', "Ouverture du dossier : disponible dans l'application de bureau")
+    },
+    async openExternal(url) {
+      window.open(url, '_blank', 'noopener,noreferrer')
+    },
+    getDashboard: async () => {
+      const s = snapshot()
+      return computeDashboard(s.profiles, sessions, running)
+    },
+    async showProfileMenu() {
+      // Menu natif d'Electron : rien à afficher dans la démo web.
+    },
+  }
+  return api
+}

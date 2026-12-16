@@ -1,0 +1,181 @@
+import { describe, expect, it } from 'vitest'
+import { computeScore, scoreLevel, type ScoreProxy } from '../../src/shared/score'
+import { resolveSite, normalizeDomain } from '../../src/shared/presets'
+import { parseProxyLine, parseProxyList } from '../../src/shared/proxyparse'
+import { colorForIndex, initialsOf, proxyLabel, proxyMeta, proxyLocation } from '../../src/shared/derive'
+import { computeDashboard } from '../../src/shared/stats'
+import { autoSettings, makeProfile, pickWindow } from '../../src/shared/profile'
+import { countryName, languagesFor } from '../../src/shared/countries'
+import { mulberry32, uniqueSeed } from '../../src/shared/random'
+import type { Profile, ProxyTestResult, Session } from '../../src/shared/types'
+
+const DAY = 86_400_000
+const now = new Date('2026-12-16T12:00:00Z')
+
+const zones = ['zen.spamhaus.org', 'bl.spamcop.net', 'dnsbl.dronebl.org', 'dnsbl-1.uceprotect.net']
+const parisTest: ProxyTestResult = {
+  at: now.toISOString(), ok: true, health: 'healthy', latencyMs: 84, exitIp: '203.0.113.7', country: 'FR', countryName: 'France',
+  city: 'Paris', timezone: 'Europe/Paris', lat: 48.85, lon: 2.35, detectedType: 'residential', flaggedAsProxy: true,
+  blacklists: zones.map((zone) => ({ zone, listed: false })), reasons: [],
+}
+const parisProxy: ScoreProxy = {
+  type: 'residential', mode: 'static', lastTest: parisTest,
+  ipHistory: [1, 2, 3].map(() => ({ ip: '203.0.113.7', at: now.toISOString() })),
+}
+
+function fixture(over: Partial<Profile> = {}): Profile {
+  return {
+    id: 'p1', name: 'Amazon FR 01', initials: 'AF', color: 'orange', targetSite: 'amazon.fr', presetId: 'amazon', proxyId: 'x1',
+    country: 'FR', timezone: 'Europe/Paris', locale: 'fr-FR', languages: ['fr-FR', 'fr', 'en-US', 'en'], auto: true,
+    fingerprint: { seed: 42, noise: true, os: 'windows', osLabel: 'Windows 11', browserMajor: 150, window: { width: 1536, height: 864 }, screen: { width: 1920, height: 1080 } },
+    cookies: { target: 300, count: 300, generateOnCreate: true },
+    warmup: { enabled: true, sessions: 3 },
+    visitedDomains: Array.from({ length: 30 }, (_, i) => `site${i}.fr`),
+    status: 'ready',
+    lastLeakCheck: { at: now.toISOString(), webrtcLeak: false, webdriver: false },
+    createdAt: new Date(now.getTime() - 4 * DAY).toISOString(),
+    updatedAt: now.toISOString(),
+    ...over,
+  }
+}
+
+describe('score de confiance', () => {
+  it('reproduit le 96 de la vidéo (35/19/10/15/7/10)', () => {
+    const s = computeScore(fixture(), parisProxy, { seedUnique: true, installedMajor: 150, now })
+    expect(s.criteria.map((c) => c.points)).toEqual([35, 19, 10, 15, 7, 10])
+    expect(s.total).toBe(96)
+    expect(s.level).toBe('EXCELLENT')
+  })
+
+  it('pénalise un profil sans proxy', () => {
+    const s = computeScore(fixture({ proxyId: undefined }), undefined, { seedUnique: true, now })
+    const by = Object.fromEntries(s.criteria.map((c) => [c.key, c]))
+    expect(by.proxy?.points).toBe(0)
+    expect(by.proxy?.fix).toBe('changeProxy')
+    expect(by.ipStable?.points).toBe(0)
+    expect(s.total).toBeLessThan(70)
+  })
+
+  it('pénalise un datacenter listé, lent et une graine en double', () => {
+    const dc: ScoreProxy = {
+      type: 'residential', mode: 'static', ipHistory: [{ ip: '198.51.100.1', at: '' }, { ip: '198.51.100.2', at: '' }],
+      lastTest: { ...parisTest, detectedType: 'datacenter', latencyMs: 1200, blacklists: zones.map((zone, i) => ({ zone, listed: i < 2 })) },
+    }
+    const s = computeScore(fixture(), dc, { seedUnique: false, now })
+    const by = Object.fromEntries(s.criteria.map((c) => [c.key, c.points]))
+    expect(by.proxy).toBe(2 + 2 + 0 + 0)
+    expect(by.ipStable).toBe(3)
+    expect(by.fingerprint).toBe(35 - 7)
+  })
+
+  it('niveaux aux seuils', () => {
+    expect([85, 84, 70, 69, 50, 49].map(scoreLevel)).toEqual(['EXCELLENT', 'BON', 'BON', 'MOYEN', 'MOYEN', 'FAIBLE'])
+  })
+})
+
+describe('profil par site', () => {
+  it('déduit le pays exigé', () => {
+    expect(resolveSite('amazon.fr')?.country).toBe('FR')
+    const uk = resolveSite('https://www.amazon.co.uk/gp/x')
+    expect(uk?.domain).toBe('amazon.co.uk')
+    expect(uk?.country).toBe('GB')
+    expect(resolveSite('vinted.de')?.country).toBe('DE')
+    expect(resolveSite('amazon.com')?.country).toBe('US')
+    expect(resolveSite('amazon.com.be')?.country).toBe('BE')
+    expect(resolveSite('leboncoin.fr')?.presetId).toBe('leboncoin')
+  })
+
+  it("génère les textes de l'encadré vert", () => {
+    expect(resolveSite('amazon.fr')?.requirements).toEqual(['IP en France exigée', 'Proxy dédié, jamais partagé', 'Fuseau, langue, écran : automatiques'])
+    expect(resolveSite('ebay.co.uk')?.requirements[0]).toBe('IP au Royaume-Uni exigée')
+    expect(resolveSite('amazon.com')?.requirements[0]).toBe('IP aux États-Unis exigée')
+    expect(resolveSite('monsite.com')?.requirements[0]).toBe('IP du pays du proxy')
+    expect(resolveSite('etsy.com')?.country).toBeUndefined()
+  })
+
+  it('normalise et rejette', () => {
+    expect(normalizeDomain('  HTTPS://WWW.Amazon.FR:443/x?y#z ')).toBe('amazon.fr')
+    expect(resolveSite('pas un domaine')).toBeNull()
+    expect(resolveSite('localhost')).toBeNull()
+    expect(resolveSite('ads.google.com')?.startUrl).toBe('https://ads.google.com/')
+    expect(resolveSite('amazon.fr')?.startUrl).toBe('https://www.amazon.fr/')
+  })
+
+  it('aligne fuseau, langue et position sur le proxy', () => {
+    const a = autoSettings('amazon.fr', 7, parisTest)
+    expect(a).toMatchObject({ country: 'FR', timezone: 'Europe/Paris', locale: 'fr-FR', languages: ['fr-FR', 'fr', 'en-US', 'en'] })
+    expect(Math.abs(a.geolocation.latitude - 48.85)).toBeLessThanOrEqual(0.01)
+    const de = autoSettings('monsite.com', 7, { ...parisTest, country: 'DE', timezone: 'Europe/Berlin', lat: 52.5, lon: 13.4 })
+    expect(de).toMatchObject({ country: 'DE', timezone: 'Europe/Berlin', locale: 'de-DE' })
+    expect(languagesFor('en-GB')).toEqual(['en-GB', 'en'])
+  })
+})
+
+describe('import de proxys', () => {
+  it('lit les 6 formats', () => {
+    expect(parseProxyLine('51.15.12.34:1080')).toEqual({ ok: true, value: { host: '51.15.12.34', port: 1080, username: undefined, password: undefined } })
+    expect(parseProxyLine('proxy.example.com:8000:bob:s3:cr3t')).toMatchObject({ ok: true, value: { host: 'proxy.example.com', port: 8000, username: 'bob', password: 's3:cr3t' } })
+    expect(parseProxyLine('bob:pa%40ss@1.2.3.4:3128')).toMatchObject({ ok: true, value: { host: '1.2.3.4', port: 3128, username: 'bob', password: 'pa@ss' } })
+    expect(parseProxyLine('socks5://bob:x@gw.example.net:1080')).toMatchObject({ ok: true, value: { protocol: 'socks5', host: 'gw.example.net', port: 1080 } })
+    expect(parseProxyLine('http://1.2.3.4:8080')).toMatchObject({ ok: true, value: { protocol: 'http', port: 8080 } })
+    expect(parseProxyLine('https://u:p@secure.example.com')).toMatchObject({ ok: true, value: { protocol: 'https', port: 443 } })
+  })
+
+  it('signale les lignes invalides avec leur numéro', () => {
+    const r = parseProxyList('1.2.3.4:80\n\n# commentaire\nftp://1.2.3.4:21\nhost:99999\nn importe quoi\n5.6.7.8:3128')
+    expect(r.items.map((i) => i.line)).toEqual([1, 7])
+    expect(r.errors.map((e) => e.line)).toEqual([4, 5, 6])
+  })
+})
+
+describe('dérivations', () => {
+  it('initiales, teintes et libellés', () => {
+    expect(['Amazon FR 01', 'perso', 'Boutique FR 01', 'Ads UK 03', '  '].map(initialsOf)).toEqual(['AF', 'PE', 'BF', 'AU', '?'])
+    expect(colorForIndex(0)).toBe('blue')
+    expect(colorForIndex(6)).toBe('orange')
+    expect(colorForIndex(10)).toBe('blue')
+    const px = { type: 'residential' as const, mode: 'static' as const, host: '1.2.3.4', lastTest: parisTest }
+    expect(proxyLabel(px)).toBe('Résidentiel · Paris')
+    expect(proxyMeta(px)).toBe('FR · fixe')
+    expect(proxyLocation(parisTest)).toBe('France · Paris')
+    expect(countryName('JP')).toBe('Japon')
+  })
+
+  it('graines et fenêtres', () => {
+    const rng = mulberry32(1)
+    const seeds = new Set(Array.from({ length: 200 }, () => uniqueSeed([], rng)))
+    expect(seeds.size).toBe(200)
+    expect(pickWindow(mulberry32(3), { width: 1440, height: 900 }).width).toBeLessThanOrEqual(1440)
+  })
+
+  it('crée un profil cohérent', () => {
+    const p = makeProfile(
+      { name: 'Amazon FR 01', targetSite: 'https://amazon.fr', proxyId: 'x', cookies: { target: 300, generateOnCreate: true } },
+      { id: 'id', now, index: 6, seed: 99, proxyTest: parisTest, engine: { os: 'windows', osLabel: 'Windows 11', major: 150 }, screen: { width: 1920, height: 1080 }, workArea: { width: 1920, height: 1040 }, noiseDefault: true },
+    )
+    expect(p).toMatchObject({ initials: 'AF', color: 'orange', targetSite: 'amazon.fr', presetId: 'amazon', country: 'FR', timezone: 'Europe/Paris', status: 'ready' })
+    expect(p.fingerprint.window.height).toBeLessThanOrEqual(1040)
+  })
+})
+
+describe('tableau de bord', () => {
+  it('range les sessions dans les 7 derniers jours, autour de minuit', () => {
+    const local = new Date(2026, 11, 16, 0, 30) // 16 déc., 00 h 30 (heure locale)
+    const at = (y: number, m: number, d: number, h: number, min = 0) => new Date(y, m, d, h, min).toISOString()
+    const sessions: Session[] = [
+      { id: 'a', profileId: 'p', kind: 'manual', startedAt: at(2026, 11, 16, 0, 5) },
+      { id: 'b', profileId: 'p', kind: 'manual', startedAt: at(2026, 11, 15, 23, 59) },
+      { id: 'c', profileId: 'p', kind: 'warmup', startedAt: at(2026, 11, 10, 0, 0) },
+      { id: 'd', profileId: 'p', kind: 'warmup', startedAt: at(2026, 11, 9, 23, 59) },
+    ]
+    const d = computeDashboard(
+      [fixture({ score: 90 }), fixture({ id: 'p2', score: 80, cookies: { target: 300, count: 120, generateOnCreate: false } })],
+      sessions, ['p2'], local,
+    )
+    expect(d.days).toHaveLength(7)
+    expect(d.days.map((x) => x.count)).toEqual([1, 0, 0, 0, 0, 1, 1])
+    expect(d.days[6]?.today).toBe(true)
+    expect(d.kpis).toEqual({ profiles: 2, running: 1, avgScore: 85, cookies: 420 })
+    expect(d.recent.find((r) => r.id === 'p2')?.status).toBe('Lancé')
+  })
+})

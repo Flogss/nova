@@ -1,0 +1,212 @@
+import { z } from 'zod'
+import { CARD_COLORS, COUNTRY_CODES, FIX_ACTIONS, PROXY_MODES, PROXY_PROTOCOLS, PROXY_TYPES } from './constants'
+
+export const CountryCodeZ = z.enum(COUNTRY_CODES)
+export const CardColorZ = z.enum(CARD_COLORS)
+export const ProxyTypeZ = z.enum(PROXY_TYPES)
+export const ProxyModeZ = z.enum(PROXY_MODES)
+export const ProxyProtocolZ = z.enum(PROXY_PROTOCOLS)
+export const ProxyHealthZ = z.enum(['untested', 'healthy', 'risky', 'dead'])
+export const FixActionZ = z.enum(FIX_ACTIONS)
+export const ProfileStatusZ = z.enum(['ready', 'running', 'generating', 'warming', 'error'])
+
+const SizeZ = z.object({ width: z.number().int().positive(), height: z.number().int().positive() })
+
+export const ProxyTestResultZ = z.object({
+  at: z.string(),
+  ok: z.boolean(),
+  health: ProxyHealthZ,
+  latencyMs: z.number().optional(),
+  exitIp: z.string().optional(),
+  country: z.string().optional(),
+  countryName: z.string().optional(),
+  city: z.string().optional(),
+  timezone: z.string().optional(),
+  lat: z.number().optional(),
+  lon: z.number().optional(),
+  asn: z.string().optional(),
+  isp: z.string().optional(),
+  detectedType: ProxyTypeZ.optional(),
+  flaggedAsProxy: z.boolean().optional(),
+  blacklists: z.array(z.object({ zone: z.string(), listed: z.boolean().nullable() })),
+  reasons: z.array(z.string()),
+})
+
+export const ProxyZ = z.object({
+  id: z.string(),
+  protocol: ProxyProtocolZ,
+  host: z.string().min(1),
+  port: z.number().int().min(1).max(65535),
+  username: z.string().optional(),
+  passwordEnc: z.string().optional(),
+  type: ProxyTypeZ,
+  mode: ProxyModeZ,
+  rotationUrl: z.string().optional(),
+  label: z.string().optional(),
+  lastTest: ProxyTestResultZ.optional(),
+  ipHistory: z.array(z.object({ ip: z.string(), at: z.string() })),
+  createdAt: z.string(),
+})
+
+export const FingerprintZ = z.object({
+  seed: z.number().int().min(0).max(0xffffffff),
+  noise: z.boolean(),
+  os: z.enum(['windows', 'macos', 'linux']),
+  osLabel: z.string(),
+  browserMajor: z.number().int(),
+  window: SizeZ,
+  screen: SizeZ,
+})
+
+export const LeakCheckZ = z.object({
+  at: z.string(),
+  exitIp: z.string().optional(),
+  webrtcLeak: z.boolean().nullable(),
+  timezoneSeen: z.string().optional(),
+  languageSeen: z.string().optional(),
+  webdriver: z.boolean().optional(),
+})
+
+export const ProfileZ = z.object({
+  id: z.string(),
+  name: z.string().min(1).max(40),
+  initials: z.string(),
+  color: CardColorZ,
+  groupId: z.string().optional(),
+  targetSite: z.string().optional(),
+  presetId: z.string().optional(),
+  proxyId: z.string().optional(),
+  country: CountryCodeZ,
+  timezone: z.string(),
+  locale: z.string(),
+  languages: z.array(z.string()).min(1),
+  geolocation: z.object({ latitude: z.number(), longitude: z.number(), accuracy: z.number() }).optional(),
+  auto: z.boolean(),
+  fingerprint: FingerprintZ,
+  cookies: z.object({ target: z.number().int(), count: z.number().int(), generateOnCreate: z.boolean() }),
+  warmup: z.object({
+    enabled: z.boolean(),
+    sessions: z.number().int(),
+    lastAt: z.string().optional(),
+    mode: z.enum(['accelerated', 'normal']).optional(),
+    finishedAt: z.string().optional(),
+  }),
+  visitedDomains: z.array(z.string()),
+  status: ProfileStatusZ,
+  statusDetail: z.string().optional(),
+  lastLeakCheck: LeakCheckZ.optional(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  lastLaunchedAt: z.string().optional(),
+  lastActivityAt: z.string().optional(),
+  score: z.number().optional(),
+})
+
+export const GroupZ = z.object({ id: z.string(), name: z.string().min(1).max(40), color: CardColorZ, createdAt: z.string() })
+
+export const SessionZ = z.object({
+  id: z.string(),
+  profileId: z.string(),
+  kind: z.enum(['manual', 'warmup', 'generation']),
+  startedAt: z.string(),
+  endedAt: z.string().optional(),
+})
+
+export const SettingsZ = z.object({
+  chromePath: z.string().optional(),
+  noiseDefault: z.boolean(),
+  cookieTargetDefault: z.number().int().min(50).max(2000),
+  warmup: z.object({
+    enabled: z.boolean(),
+    intervalHours: z.number().int().min(1).max(168),
+    windowStart: z.number().int().min(0).max(23),
+    windowEnd: z.number().int().min(1).max(24),
+    maxParallel: z.number().int().min(1).max(4),
+  }),
+  ipIntel: z.object({ provider: z.enum(['ip-api', 'ipapi.is']), apiKey: z.string().optional() }),
+  latencyWarnMs: z.number().int().min(50).max(5000),
+  license: z.object({ plan: z.literal('Pro'), maxProfiles: z.number().int().positive() }),
+})
+
+export const DbFileZ = z.object({
+  version: z.literal(1),
+  profiles: z.array(ProfileZ),
+  proxies: z.array(ProxyZ),
+  groups: z.array(GroupZ),
+  sessions: z.array(SessionZ),
+  settings: SettingsZ,
+})
+
+// ---------- Entrées IPC (frontière de confiance renderer → main) ----------
+
+const Name40 = z.string().trim().min(1).max(40)
+const HttpUrl = z.string().trim().regex(/^https?:\/\/\S+$/, 'URL http(s) attendue')
+
+export const NewProfileInputZ = z.object({
+  name: Name40,
+  targetSite: z.string().trim().max(253).optional(),
+  proxyId: z.string().optional(),
+  groupId: z.string().optional(),
+  cookies: z.object({ target: z.number().int().min(50).max(2000), generateOnCreate: z.boolean() }),
+})
+
+export const ProfilePatchZ = z.object({
+  name: Name40.optional(),
+  targetSite: z.string().trim().max(253).nullable().optional(),
+  proxyId: z.string().nullable().optional(),
+  groupId: z.string().nullable().optional(),
+  timezone: z.string().min(1).optional(),
+  locale: z.string().min(2).optional(),
+  auto: z.boolean().optional(),
+  noise: z.boolean().optional(),
+  warmupEnabled: z.boolean().optional(),
+})
+
+export const ProxyInputZ = z.object({
+  protocol: ProxyProtocolZ,
+  host: z.string().trim().min(1).max(255).regex(/^[A-Za-z0-9.\-:[\]]+$/, 'Hôte invalide'),
+  port: z.number().int().min(1).max(65535),
+  username: z.string().max(255).optional(),
+  password: z.string().max(1024).optional(),
+  type: ProxyTypeZ,
+  mode: ProxyModeZ,
+  rotationUrl: z.union([HttpUrl, z.literal('')]).optional(),
+  label: z.string().trim().max(40).optional(),
+})
+
+export const ProxyDefaultsZ = z.object({ protocol: ProxyProtocolZ, type: ProxyTypeZ, mode: ProxyModeZ })
+export const SettingsPatchZ = SettingsZ.omit({ license: true }).partial()
+export const GroupPatchZ = z.object({ name: Name40.optional(), color: CardColorZ.optional() })
+export const ExportOptsZ = z.object({ password: z.string().min(8).max(256), includeProxy: z.boolean() })
+export const ImportOptsZ = z.object({ password: z.string().min(1).max(256) })
+
+// ---------- Fichier de transfert .novaprofile ----------
+
+export const CookieZ = z.looseObject({
+  name: z.string(),
+  value: z.string(),
+  domain: z.string(),
+  path: z.string(),
+  expires: z.number(),
+  httpOnly: z.boolean(),
+  secure: z.boolean(),
+  sameSite: z.enum(['Strict', 'Lax', 'None']),
+})
+
+export const ManifestZ = z.object({
+  format: z.literal('nova-profile'),
+  version: z.literal(1),
+  exportedAt: z.string(),
+  app: z.string(),
+  profile: ProfileZ.pick({
+    name: true, color: true, targetSite: true, presetId: true, country: true, timezone: true, locale: true,
+    languages: true, geolocation: true, auto: true, fingerprint: true, visitedDomains: true, createdAt: true,
+  }).extend({
+    cookies: z.object({ target: z.number().int(), count: z.number().int() }),
+    warmup: z.object({ sessions: z.number().int(), lastAt: z.string().optional() }),
+  }),
+  proxy: ProxyInputZ.extend({ rotationUrl: z.string().optional() }).optional(),
+  cookies: z.array(CookieZ),
+  /** Chemin relatif à `Default/` → contenu base64. */
+  files: z.record(z.string(), z.string()),
+})

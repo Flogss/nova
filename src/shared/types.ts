@@ -1,0 +1,141 @@
+import type { z } from 'zod'
+import type * as S from './schemas'
+
+export type CountryCode = z.infer<typeof S.CountryCodeZ>
+export type CardColor = z.infer<typeof S.CardColorZ>
+export type ProxyType = z.infer<typeof S.ProxyTypeZ>
+export type ProxyMode = z.infer<typeof S.ProxyModeZ>
+export type ProxyProtocol = z.infer<typeof S.ProxyProtocolZ>
+export type ProxyHealth = z.infer<typeof S.ProxyHealthZ>
+export type FixAction = z.infer<typeof S.FixActionZ>
+export type ProfileStatus = z.infer<typeof S.ProfileStatusZ>
+export type ProxyTestResult = z.infer<typeof S.ProxyTestResultZ>
+export type Proxy = z.infer<typeof S.ProxyZ>
+export type Fingerprint = z.infer<typeof S.FingerprintZ>
+export type LeakCheck = z.infer<typeof S.LeakCheckZ>
+export type Profile = z.infer<typeof S.ProfileZ>
+export type Group = z.infer<typeof S.GroupZ>
+export type Session = z.infer<typeof S.SessionZ>
+export type Settings = z.infer<typeof S.SettingsZ>
+export type DbFile = z.infer<typeof S.DbFileZ>
+export type NewProfileInput = z.infer<typeof S.NewProfileInputZ>
+export type ProfilePatch = z.infer<typeof S.ProfilePatchZ>
+export type ProxyInput = z.infer<typeof S.ProxyInputZ>
+export type ProxyDefaults = z.infer<typeof S.ProxyDefaultsZ>
+export type SettingsPatch = z.infer<typeof S.SettingsPatchZ>
+export type GroupPatch = z.infer<typeof S.GroupPatchZ>
+export type Manifest = z.infer<typeof S.ManifestZ>
+
+export type Os = 'windows' | 'macos' | 'linux'
+export interface Size { width: number; height: number }
+
+/** Ce que le renderer reçoit : jamais le mot de passe chiffré. */
+export type PublicProxy = Omit<Proxy, 'passwordEnc'> & { hasPassword: boolean; assignedProfileId?: string }
+
+export interface EngineInfo { found: boolean; path?: string; version?: string; major?: number; os: Os; osLabel: string }
+
+export type LeakKey = 'ip' | 'timezone' | 'language' | 'webrtc' | 'fingerprint'
+export interface LeakStep { key: LeakKey; label: string; value: string; status: 'pending' | 'ok' | 'fail' }
+export interface LiveLeak { steps: LeakStep[]; done: boolean; ok: boolean; failed?: string }
+
+export interface AppState {
+  profiles: Profile[]
+  proxies: PublicProxy[]
+  groups: Group[]
+  settings: Settings
+  running: string[]
+  engine: EngineInfo
+  license: { plan: string; used: number; max: number }
+  /** Contrôles après lancement en cours/terminés, par profil lancé (toast natif). */
+  leaks: Record<string, LiveLeak>
+  dataDir: string
+  version: string
+}
+
+export type ScoreLevel = 'FAIBLE' | 'MOYEN' | 'BON' | 'EXCELLENT'
+export type ScoreKey = 'fingerprint' | 'proxy' | 'ipStable' | 'history' | 'age' | 'consistency'
+export interface ScoreCriterion { key: ScoreKey; label: string; points: number; max: number; hints: string[]; fix?: FixAction }
+export interface ScoreBreakdown { total: number; level: ScoreLevel; criteria: ScoreCriterion[] }
+
+export type LaunchCheckKey = 'browser' | 'fingerprint' | 'proxy' | 'site' | 'timezone' | 'language' | 'webrtc' | 'dns'
+export interface LaunchCheck {
+  key: LaunchCheckKey
+  label: string
+  value: string
+  status: 'pending' | 'running' | 'ok' | 'fail'
+  detail?: string
+  fix?: FixAction
+}
+
+export interface SiteResolution {
+  domain: string
+  presetId?: string
+  label: string
+  country?: CountryCode
+  countryName?: string
+  prep?: string
+  requirements: string[]
+  startUrl: string
+}
+
+export interface DashboardDay { date: string; label: string; count: number; today: boolean }
+export interface DashboardRecent { id: string; name: string; initials: string; color: CardColor; status: string; score: number }
+export interface DashboardData {
+  kpis: { profiles: number; running: number; avgScore: number; cookies: number }
+  days: DashboardDay[]
+  recent: DashboardRecent[]
+}
+
+export type ProxyTestStep = 'geo' | 'type' | 'latency' | 'blacklists' | 'verdict'
+
+export type AppEvent =
+  | { type: 'launch-check'; id: string; check: LaunchCheck }
+  | { type: 'proxy-test-step'; proxyId: string; step: ProxyTestStep; status: 'running' | 'ok' | 'fail'; value?: string }
+  | { type: 'toast'; level: 'success' | 'info' | 'error'; message: string }
+  | { type: 'open-score'; id: string }
+  | { type: 'open-edit'; id: string }
+  | { type: 'open-export'; id: string }
+  | { type: 'ask-delete'; id: string }
+
+export interface ImportProxiesResult { added: number; ids: string[]; errors: { line: number; reason: string }[] }
+
+export interface Api {
+  getState(): Promise<AppState>
+  onState(cb: (s: AppState) => void): () => void
+  onEvent(cb: (e: AppEvent) => void): () => void
+
+  createProfile(input: NewProfileInput): Promise<Profile>
+  updateProfile(id: string, patch: ProfilePatch): Promise<Profile>
+  deleteProfile(id: string): Promise<void>
+  regenerateFingerprint(id: string): Promise<Profile>
+  launchProfile(id: string): Promise<{ launched: boolean; checks: LaunchCheck[] }>
+  stopProfile(id: string): Promise<void>
+  focusProfile(id: string): Promise<void>
+  getScore(id: string): Promise<ScoreBreakdown>
+  startWarmup(id: string): Promise<void>
+  cancelWarmup(id: string): Promise<void>
+  applyFix(id: string, fix: FixAction): Promise<void>
+  exportProfile(id: string, opts: { password: string; includeProxy: boolean }): Promise<{ path: string } | null>
+  importProfile(opts: { password: string }): Promise<Profile | null>
+
+  addProxy(input: ProxyInput): Promise<PublicProxy>
+  updateProxy(id: string, input: ProxyInput): Promise<PublicProxy>
+  deleteProxy(id: string): Promise<void>
+  importProxies(text: string, defaults: ProxyDefaults): Promise<ImportProxiesResult>
+  testProxy(id: string): Promise<ProxyTestResult>
+  testProxyDraft(input: ProxyInput): Promise<ProxyTestResult>
+  rotateProxyIp(id: string): Promise<ProxyTestResult>
+
+  resolveSite(input: string): Promise<SiteResolution | null>
+
+  createGroup(name: string): Promise<Group>
+  updateGroup(id: string, patch: GroupPatch): Promise<Group>
+  deleteGroup(id: string): Promise<void>
+  updateSettings(patch: SettingsPatch): Promise<Settings>
+  redetectChrome(): Promise<EngineInfo>
+  chooseChromePath(): Promise<EngineInfo | null>
+  openDataFolder(): Promise<void>
+  openExternal(url: string): Promise<void>
+  getDashboard(): Promise<DashboardData>
+  showProfileMenu(id: string): Promise<void>
+}
