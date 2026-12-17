@@ -9,8 +9,9 @@ Navigateur multi-profils pour un usage personnel. Chaque profil a son propre dos
 - **Transfert de profils** : export / import chiffrés (`.feurprofile`, AES-256-GCM, mot de passe).
 - **Zéro fuite** : 8 contrôles avant lancement, puis IP, WebRTC, fuseau, langue et empreinte vérifiés dans le navigateur ; le site n'est pas ouvert en cas de fuite.
 - **Test de proxy** : pays, type (résidentiel, mobile, datacenter), latence, 4 listes noires DNS et score de fraude IPQualityScore.
-- **Fiche et documents** : nom, prénom, date de naissance (âge calculé), lieu de naissance, adresse, mail, téléphone, et les documents (PDF, images…) de chaque profil.
-- **Mail** : les boîtes Outlook des fiches s'ouvrent dans le Chrome de leur profil, avec son proxy et son empreinte.
+- **Partage de connexion** : un profil peut se passer de proxy et sortir par le partage de connexion du téléphone. Il ne se lance que sur une IP mobile et ses connexions sont bloquées si l'ordinateur change de réseau.
+- **Fiche et documents** : nom, prénom, date de naissance (âge calculé), lieu de naissance, adresse, mail, téléphone, et les documents (PDF, images…) de chaque profil. Boutons « Copier » ; la fiche peut rester ouverte dans sa propre fenêtre, au premier plan.
+- **Mail** : les boîtes Outlook des fiches s'ouvrent dans le Chrome de leur profil, avec son proxy et son empreinte. Une boîte peut aussi être ajoutée sans profil : elle s'ouvre dans une fenêtre de l'app, avec sa propre session.
 - **Suivi** : numéros DHL et UPS collés depuis les mails, un clic ouvre la page de suivi du transporteur.
 - **Tableau de bord** : profils, profils lancés, score moyen, cookies, activité des derniers jours et profils récents.
 
@@ -78,6 +79,7 @@ Tout reste sur la machine, dans le dossier de l'application (`~/Library/Applicat
 - `data/db.json` (+ copie `.bak`) : profils, proxys, groupes, réglages, sessions. Les mots de passe des proxys sont chiffrés par le système (Trousseau, DPAPI).
 - `profiles/<id>/chrome` : le dossier Chrome de chaque profil.
 - `profiles/<id>/documents` : les documents du profil. Un profil supprimé part dans la corbeille avec son dossier.
+- `Partitions/mail-<id>` : la session de chaque boîte mail ajoutée sans profil.
 - `backups/<date>` : copie de `data/` faite par le script de mise à jour.
 
 ## Géolocalisation des proxys
@@ -92,7 +94,8 @@ Score de fraude : créez un compte gratuit sur ipqualityscore.com, puis collez l
 - Sur Mac, la langue des workers reste celle du système.
 - Le transfert de profil emporte cookies, historique, favoris et Local Storage, pas IndexedDB.
 - Le réchauffement ne tourne que lorsque l'application est ouverte.
-- Mail : la connexion à Outlook se fait à la main dans le profil (une fois) ; les mails ne sont pas lus par l'application.
+- Mail : la connexion à Outlook se fait à la main dans le profil (une fois) ; les mails ne sont pas lus par l'application. Une boîte sans profil utilise la connexion de l'ordinateur, sans proxy.
+- Partage de connexion : l'IP mobile est reconnue par le service de géolocalisation (drapeau « mobile ») ou par l'adresse du partage d'un iPhone (172.20.10.x, seul réseau actif). Un opérateur non reconnu comme mobile, sur un téléphone Android, empêche le lancement. Un seul profil à la fois sur le téléphone.
 - Suivi : pas de statut de livraison dans l'application, le lien ouvre la page du transporteur.
 
 La spécification complète est dans [PROMPT.md](PROMPT.md).

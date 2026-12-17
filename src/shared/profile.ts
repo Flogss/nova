@@ -3,6 +3,7 @@ import { COUNTRIES, countryName, isCountryCode, languagesFor } from './countries
 import { colorForIndex, initialsOf, PROXY_TYPE_TILE } from './derive'
 import { resolveSite } from './presets'
 import { mulberry32 } from './random'
+import type { ScoreProxy } from './score'
 
 export interface AutoSettings {
   country: CountryCode
@@ -76,7 +77,8 @@ export function makeProfile(input: NewProfileInput, ctx: MakeProfileCtx): Profil
     groupId: input.groupId,
     targetSite: site?.domain,
     presetId: site?.presetId,
-    proxyId: input.proxyId,
+    proxyId: input.network === 'tethering' ? undefined : input.proxyId,
+    network: input.network === 'tethering' ? 'tethering' : undefined,
     ...autoSettings(site?.domain, ctx.seed, ctx.proxyTest),
     auto: true,
     fingerprint: {
@@ -101,18 +103,21 @@ export function makeProfile(input: NewProfileInput, ctx: MakeProfileCtx): Profil
 export function expectedChecks(p: Profile, proxy: { type: ProxyType; lastTest?: ProxyTestResult } | undefined, engine: EngineInfo): LaunchCheck[] {
   const t = proxy?.lastTest
   const site = p.targetSite ? resolveSite(p.targetSite) : null
-  const proxyValue = proxy
-    ? `${countryName(t?.country) ?? 'Pays inconnu'} · ${PROXY_TYPE_TILE[t?.detectedType ?? proxy.type]}`
-    : 'aucun'
+  const tether = p.network === 'tethering'
+  const proxyValue = tether
+    ? `Téléphone · ${countryName(t?.country) ?? 'IP mobile exigée'}`
+    : proxy
+      ? `${countryName(t?.country) ?? 'Pays inconnu'} · ${PROXY_TYPE_TILE[t?.detectedType ?? proxy.type]}`
+      : 'aucun'
   return [
     { key: 'browser', label: 'Navigateur', value: engine.found ? `Chrome ${engine.major ?? ''}`.trim() : 'Introuvable', status: 'pending' },
     { key: 'fingerprint', label: 'Empreinte', value: p.fingerprint.noise ? 'unique sur cet appareil' : 'réelle (partagée)', status: 'pending' },
-    { key: 'proxy', label: 'Proxy', value: proxyValue, status: 'pending' },
+    { key: 'proxy', label: tether ? 'Connexion' : 'Proxy', value: proxyValue, status: 'pending' },
     { key: 'site', label: 'Site cible', value: site ? `${site.domain}${site.country ? ` · IP ${COUNTRIES[site.country].name}` : ''}` : 'aucun', status: 'pending' },
     { key: 'timezone', label: 'Fuseau horaire', value: p.timezone, status: 'pending' },
     { key: 'language', label: 'Langue', value: p.locale, status: 'pending' },
-    { key: 'webrtc', label: 'WebRTC', value: 'IP du proxy uniquement', status: 'pending' },
-    { key: 'dns', label: 'DNS', value: 'via le proxy', status: 'pending' },
+    { key: 'webrtc', label: 'WebRTC', value: tether ? 'IP du téléphone uniquement' : 'IP du proxy uniquement', status: 'pending' },
+    { key: 'dns', label: 'DNS', value: tether ? 'via le téléphone' : 'via le proxy', status: 'pending' },
   ]
 }
 
@@ -131,6 +136,9 @@ export function applyProfilePatch(p: Profile, patch: ProfilePatch, proxyTest: (p
     p.presetId = site?.presetId
   }
   if (patch.proxyId !== undefined) p.proxyId = patch.proxyId ?? undefined
+  if (patch.network !== undefined) p.network = patch.network === 'tethering' ? 'tethering' : undefined
+  else if (patch.proxyId) p.network = undefined // choisir un proxy quitte le partage de connexion
+  if (p.network) p.proxyId = undefined // le proxy est libéré
   if (patch.groupId !== undefined) p.groupId = patch.groupId ?? undefined
   if (patch.noise !== undefined) p.fingerprint.noise = patch.noise
   if (patch.warmupEnabled !== undefined) p.warmup.enabled = patch.warmupEnabled
@@ -148,9 +156,13 @@ export function applyProfilePatch(p: Profile, patch: ProfilePatch, proxyTest: (p
     const id = Object.fromEntries(Object.entries(patch.identity).filter(([, v]) => v))
     p.identity = Object.keys(id).length ? id : undefined
   }
-  if (p.auto && (patch.targetSite !== undefined || patch.proxyId !== undefined || patch.auto)) {
-    Object.assign(p, autoSettings(p.targetSite, p.fingerprint.seed, proxyTest(p.proxyId)))
+  if (p.auto && (patch.targetSite !== undefined || patch.proxyId !== undefined || patch.network !== undefined || patch.auto)) {
+    Object.assign(p, autoSettings(p.targetSite, p.fingerprint.seed, p.network === 'tethering' ? p.tetherTest : proxyTest(p.proxyId)))
   }
   p.updatedAt = now.toISOString()
   return p
 }
+
+/** Le téléphone vu comme une source de connexion (score, contrôles) d'un profil en partage de connexion. */
+export const tetherSource = (p: Profile): ScoreProxy | undefined =>
+  p.network === 'tethering' ? { type: 'mobile', mode: 'static', lastTest: p.tetherTest, ipHistory: [], tethering: true } : undefined

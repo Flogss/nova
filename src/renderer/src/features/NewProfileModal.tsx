@@ -7,7 +7,7 @@ import { countryName } from '../../../shared/countries'
 import { clamp, fmtMs } from '../../../shared/format'
 import { api, errMsg, run } from '../api'
 import { useAppEvent } from '../store'
-import { Button, EASE, Field, Flag, Modal, ModalHeader, Toggle, cx, inputCls } from '../ui'
+import { Button, EASE, Field, Flag, Modal, ModalHeader, Segmented, Toggle, cx, inputCls } from '../ui'
 
 interface Props {
   open: boolean
@@ -27,6 +27,8 @@ export function NewProfileModal({ open, editId, state, defaultGroupId, onClose, 
   const [site, setSite] = useState('')
   const [res, setRes] = useState<SiteResolution | null>(null)
   const [proxyId, setProxyId] = useState<string | undefined>()
+  const [network, setNetwork] = useState<'proxy' | 'tethering'>('proxy')
+  const [tetherRun, setTetherRun] = useState(0)
   const [groupId, setGroupId] = useState<string | undefined>()
   const [cookiesOn, setCookiesOn] = useState(true)
   const [target, setTarget] = useState('300')
@@ -39,6 +41,7 @@ export function NewProfileModal({ open, editId, state, defaultGroupId, onClose, 
     setSite(editing?.targetSite ?? '')
     setRes(null)
     setProxyId(editing?.proxyId)
+    setNetwork(editing?.network ?? 'proxy')
     setGroupId(editing ? editing.groupId : defaultGroupId ?? undefined)
     setCookiesOn(true)
     setTarget(String(state.settings.cookieTargetDefault))
@@ -60,13 +63,15 @@ export function NewProfileModal({ open, editId, state, defaultGroupId, onClose, 
   async function submit() {
     if (!valid || busy) return
     setBusy(true)
+    const tether = network === 'tethering'
     const ok = editing
-      ? await run(api.updateProfile(editing.id, { name: trimmed, targetSite: site.trim() || null, proxyId: proxyId ?? null, groupId: groupId ?? null }))
+      ? await run(api.updateProfile(editing.id, { name: trimmed, targetSite: site.trim() || null, network, proxyId: tether ? null : proxyId ?? null, groupId: groupId ?? null }))
       : await run(
           api.createProfile({
             name: trimmed,
             targetSite: site.trim() || undefined,
-            proxyId,
+            network: tether ? 'tethering' : undefined,
+            proxyId: tether ? undefined : proxyId,
             groupId,
             cookies: { target: normTarget(target), generateOnCreate: cookiesOn },
           }),
@@ -108,17 +113,40 @@ export function NewProfileModal({ open, editId, state, defaultGroupId, onClose, 
           </div>
 
           <div className="min-h-[170px]">
-            <Field label="Proxy">
-              <ProxySelect
-                proxies={state.proxies}
-                value={proxyId}
-                onChange={setProxyId}
-                required={res?.country}
-                editId={editId}
-                onAdd={() => onAddProxy((id) => setProxyId(id))}
+            <Field label="Connexion">
+              <Segmented
+                value={network}
+                onChange={setNetwork}
+                options={[
+                  { value: 'proxy', label: 'Proxy' },
+                  { value: 'tethering', label: 'Partage de connexion' },
+                ]}
               />
             </Field>
-            <AnimatePresence initial={false}>{proxyId && <ProxyTestBlock key={proxyId} eventId={proxyId} run={() => api.testProxy(proxyId)} />}</AnimatePresence>
+            {network === 'proxy' ? (
+              <div className="mt-2.5">
+                <ProxySelect
+                  proxies={state.proxies}
+                  value={proxyId}
+                  onChange={setProxyId}
+                  required={res?.country}
+                  editId={editId}
+                  onAdd={() => onAddProxy((id) => setProxyId(id))}
+                />
+                <AnimatePresence initial={false}>{proxyId && <ProxyTestBlock key={proxyId} eventId={proxyId} run={() => api.testProxy(proxyId)} />}</AnimatePresence>
+              </div>
+            ) : (
+              <div className="mt-2.5">
+                <p className="text-[11.5px] text-t2 leading-relaxed">
+                  Sans proxy : le profil sort par le partage de connexion de votre téléphone (Wi-Fi, USB ou Bluetooth). Il ne se lance que sur une IP mobile, et ses
+                  connexions sont bloquées si le partage est coupé. Un seul profil à la fois ; mode avion du téléphone entre deux profils pour changer d'IP.
+                </p>
+                <ProxyTestBlock key={tetherRun} eventId="tether" kind="connection" run={() => api.testConnection()} />
+                <Button size="sm" className="mt-2" onClick={() => setTetherRun((n) => n + 1)}>
+                  Retester la connexion
+                </Button>
+              </div>
+            )}
           </div>
 
           {editing ? (
@@ -339,7 +367,18 @@ function tilesFromResult(r: ProxyTestResult): Partial<Record<TileKey, string>> {
  * Test en direct : tuiles remplies par les événements `proxy-test-step` (id = eventId, « draft » pour un brouillon),
  * puis par le résultat final. Un nouveau test = un nouveau `key` (remontage).
  */
-export function ProxyTestBlock({ eventId, run: runTest, onDone }: { eventId: string; run: () => Promise<ProxyTestResult>; onDone?: (r: ProxyTestResult) => void }) {
+export function ProxyTestBlock({
+  eventId,
+  run: runTest,
+  onDone,
+  kind = 'proxy',
+}: {
+  eventId: string
+  run: () => Promise<ProxyTestResult>
+  onDone?: (r: ProxyTestResult) => void
+  /** « connection » : connexion de l'ordinateur (partage de connexion), qui doit être une IP mobile. */
+  kind?: 'proxy' | 'connection'
+}) {
   const [tiles, setTiles] = useState<Partial<Record<TileKey, string>>>({})
   const [result, setResult] = useState<ProxyTestResult | null>(null)
 
@@ -372,12 +411,28 @@ export function ProxyTestBlock({ eventId, run: runTest, onDone }: { eventId: str
   }, [eventId])
 
   const verdict = result?.health
+  const conn = kind === 'connection'
+  const notMobile = conn && !!result?.ok && result.detectedType !== 'mobile'
+  const tone = verdict === 'dead' || verdict === 'untested' || notMobile ? 'bad' : verdict === 'risky' ? 'warn' : 'ok'
+  const verdictLabel = conn
+    ? verdict === 'dead' || verdict === 'untested'
+      ? 'Pas de connexion'
+      : notMobile
+        ? 'IP non mobile'
+        : verdict === 'risky'
+          ? 'IP mobile à risque'
+          : 'IP mobile'
+    : verdict === 'healthy'
+      ? 'Proxy sain'
+      : verdict === 'risky'
+        ? 'Proxy à risque'
+        : 'Proxy injoignable'
   return (
     <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.22, ease: EASE }} className="overflow-hidden">
       <div className="mt-2.5 rounded-xl bg-white/3 px-3 py-2.5">
         <div className="flex items-center gap-2 h-5">
           <Globe size={14} className="text-t2" />
-          <span className="text-xs font-semibold">Test du proxy</span>
+          <span className="text-xs font-semibold">{conn ? 'Test de la connexion' : 'Test du proxy'}</span>
           {!result && <Loader2 size={13} className="animate-spin text-t3" />}
           <AnimatePresence>
             {verdict && (
@@ -386,13 +441,13 @@ export function ProxyTestBlock({ eventId, run: runTest, onDone }: { eventId: str
                 animate={{ opacity: 1, scale: 1 }}
                 className={cx(
                   'ml-auto h-5 px-2 rounded-md border text-[11px] font-semibold inline-flex items-center gap-1',
-                  verdict === 'healthy' && 'border-ok/30 bg-ok/12 text-ok-text',
-                  verdict === 'risky' && 'border-warn/40 bg-warn/12 text-warn',
-                  (verdict === 'dead' || verdict === 'untested') && 'border-danger/40 bg-danger/12 text-danger',
+                  tone === 'ok' && 'border-ok/30 bg-ok/12 text-ok-text',
+                  tone === 'warn' && 'border-warn/40 bg-warn/12 text-warn',
+                  tone === 'bad' && 'border-danger/40 bg-danger/12 text-danger',
                 )}
               >
-                {verdict === 'healthy' ? <Check size={11} strokeWidth={3} /> : verdict === 'risky' ? <TriangleAlert size={11} strokeWidth={2.5} /> : <X size={11} strokeWidth={3} />}
-                {verdict === 'healthy' ? 'Proxy sain' : verdict === 'risky' ? 'Proxy à risque' : 'Proxy injoignable'}
+                {tone === 'ok' ? <Check size={11} strokeWidth={3} /> : tone === 'warn' ? <TriangleAlert size={11} strokeWidth={2.5} /> : <X size={11} strokeWidth={3} />}
+                {verdictLabel}
               </motion.span>
             )}
           </AnimatePresence>

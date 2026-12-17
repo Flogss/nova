@@ -1,11 +1,11 @@
-import { ProxyAgent, fetch, type Dispatcher } from 'undici'
+import { Agent, ProxyAgent, fetch, type Dispatcher } from 'undici'
 import type { ProxyTestResult, ProxyTestStep, ProxyType } from '../../shared/types'
 import { FRAUD_RISKY } from '../../shared/constants'
 import { PROXY_TYPE_TILE, proxyLocation } from '../../shared/derive'
 import { fmtMs } from '../../shared/format'
 import { checkDnsbl } from './dnsbl'
 import { lookupFraudScore, lookupIp } from './ipintel'
-import { openRelay, type Upstream } from './relay'
+import { openRelay, type Relay, type Upstream } from './relay'
 
 const STEP_MS = 8000
 const TOTAL_MS = 20_000
@@ -43,9 +43,10 @@ async function measureLatency(agent: Dispatcher, signal: AbortSignal): Promise<n
 
 /**
  * Test complet via un relais local : géolocalisation (échec = proxy mort), type, latence, listes noires, score de fraude, verdict.
+ * Sans amont (`null`) : la connexion directe de l'ordinateur (partage de connexion du téléphone).
  * Chaque étape émet « running » puis « ok »/« fail » pour l'affichage en direct.
  */
-export async function runProxyTest(u: Upstream, declared: ProxyType, o: TestOpts): Promise<ProxyTestResult> {
+export async function runProxyTest(u: Upstream | null, declared: ProxyType, o: TestOpts): Promise<ProxyTestResult> {
   const at = new Date().toISOString()
   const total = AbortSignal.timeout(TOTAL_MS)
   const stepSignal = () => AbortSignal.any([total, AbortSignal.timeout(STEP_MS)])
@@ -54,13 +55,15 @@ export async function runProxyTest(u: Upstream, declared: ProxyType, o: TestOpts
     return { at, ok: false, health: 'dead', blacklists: [], reasons: [reason] }
   }
 
-  let relay
-  try {
-    relay = await openRelay(u)
-  } catch (e) {
-    return dead(`Relais local impossible : ${errMsg(e)}`)
+  let relay: Relay | undefined
+  if (u) {
+    try {
+      relay = await openRelay(u)
+    } catch (e) {
+      return dead(`Relais local impossible : ${errMsg(e)}`)
+    }
   }
-  const agent = new ProxyAgent(relay.url)
+  const agent = relay ? new ProxyAgent(relay.url) : new Agent()
   try {
     o.emit('geo', 'running')
     let info
@@ -68,7 +71,7 @@ export async function runProxyTest(u: Upstream, declared: ProxyType, o: TestOpts
       info = await lookupIp(agent, o.provider, o.apiKey, stepSignal())
     } catch (e) {
       o.emit('geo', 'fail')
-      return dead(`Proxy injoignable : ${errMsg(e)}`)
+      return dead(`${u ? 'Proxy injoignable' : 'Pas de connexion internet'} : ${errMsg(e)}`)
     }
     const r: ProxyTestResult = {
       at, ok: true, health: 'healthy',
@@ -119,6 +122,6 @@ export async function runProxyTest(u: Upstream, declared: ProxyType, o: TestOpts
     return r
   } finally {
     await agent.close().catch(() => {})
-    await relay.close().catch(() => {})
+    await relay?.close().catch(() => {})
   }
 }

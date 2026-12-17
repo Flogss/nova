@@ -2,7 +2,7 @@ import type { FixAction, Profile, ProxyMode, ProxyTestResult, ProxyType, ScoreBr
 import { countryFromLocale, countryName } from './countries'
 import { resolveSite } from './presets'
 
-export interface ScoreProxy { type: ProxyType; mode: ProxyMode; lastTest?: ProxyTestResult; ipHistory: { ip: string; at: string }[] }
+export interface ScoreProxy { type: ProxyType; mode: ProxyMode; lastTest?: ProxyTestResult; ipHistory: { ip: string; at: string }[]; tethering?: boolean }
 export interface ScoreContext { seedUnique: boolean; proxyShared?: boolean; installedMajor?: number; now?: Date }
 
 const DAY = 86_400_000
@@ -51,10 +51,10 @@ function fingerprint(p: Profile, ctx: ScoreContext): ScoreCriterion {
 }
 
 function proxyQuality(proxy?: ScoreProxy): ScoreCriterion {
-  const base = { key: 'proxy', label: 'Qualité du proxy', max: 20 } as const
+  const base = { key: 'proxy', label: proxy?.tethering ? 'Qualité de la connexion' : 'Qualité du proxy', max: 20 } as const
   if (!proxy) return { ...base, points: 0, hints: ['Aucun proxy attribué.'], fix: 'changeProxy' }
   const t = proxy.lastTest
-  if (!t) return { ...base, points: 0, hints: ['Proxy jamais testé.'], fix: 'testProxy' }
+  if (!t) return { ...base, points: 0, hints: [proxy.tethering ? 'Connexion jamais testée : lancez le profil une fois.' : 'Proxy jamais testé.'], fix: 'testProxy' }
   if (!t.ok || t.health === 'dead') return { ...base, points: 0, hints: ['Proxy injoignable au dernier test.'], fix: 'changeProxy' }
   const hints: string[] = []
   const type = t.detectedType ?? proxy.type
@@ -77,6 +77,8 @@ function proxyQuality(proxy?: ScoreProxy): ScoreCriterion {
 function ipStable(proxy?: ScoreProxy): ScoreCriterion {
   const base = { key: 'ipStable', label: 'IP stable', max: 10 } as const
   if (!proxy) return { ...base, points: 0, hints: ['Aucun proxy attribué.'], fix: 'changeProxy' }
+  // IP mobile du téléphone : elle change à chaque reconnexion, ce qui est normal pour un mobile.
+  if (proxy.tethering) return { ...base, points: proxy.lastTest ? 10 : 0, hints: proxy.lastTest ? [] : ['Connexion jamais testée : lancez le profil une fois.'] }
   if (proxy.mode === 'rotating') return { ...base, points: 6, hints: ['Proxy rotatif : préférez une IP fixe pour ce site.'], fix: 'changeProxy' }
   const last = proxy.ipHistory.slice(-3)
   const first = last[0]

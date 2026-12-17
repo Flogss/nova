@@ -51,6 +51,11 @@ export const ARGS = {
   openInProfile: z.tuple([id, httpsUrl]),
   addParcels: z.tuple([S.ParcelInputZ]),
   deleteParcel: z.tuple([id]),
+  testConnection: z.tuple([]),
+  openSheetWindow: z.tuple([id]),
+  addMail: z.tuple([S.MailInputZ]),
+  deleteMail: z.tuple([id]),
+  openMail: z.tuple([id]),
 } satisfies { [K in ApiMethod]: z.ZodType<Parameters<Api[K]>> }
 
 export type IpcResult = { ok: true; data: unknown } | { ok: false; error: { code: string; message: string } }

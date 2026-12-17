@@ -19,7 +19,23 @@ const webPreferences = { preload: join(__dirname, '../preload/index.js'), sandbo
 let win: BrowserWindow | null = null
 let core: Core | undefined
 const toasts = new Map<string, BrowserWindow>()
-const windows = () => [win, ...toasts.values()].filter((w): w is BrowserWindow => !!w && !w.isDestroyed())
+const sheets = new Map<string, BrowserWindow>()
+const mails = new Map<string, BrowserWindow>()
+// Fenêtres de l'app (API autorisée) ; les boîtes mail n'en font pas partie.
+const windows = () => [win, ...toasts.values(), ...sheets.values()].filter((w): w is BrowserWindow => !!w && !w.isDestroyed())
+
+/** Une seule fenêtre par fiche ou par boîte mail : la rouvrir la ramène devant. */
+function reuse(map: Map<string, BrowserWindow>, id: string) {
+  const w = map.get(id)
+  if (!w || w.isDestroyed()) return false
+  if (w.isMinimized()) w.restore()
+  w.focus()
+  return true
+}
+
+// Boîtes mail sans profil : un Chrome ordinaire aux yeux des sites (ni « Electron » ni nom d'app).
+const OS_UA = process.platform === 'darwin' ? 'Macintosh; Intel Mac OS X 10_15_7' : process.platform === 'win32' ? 'Windows NT 10.0; Win64; x64' : 'X11; Linux x86_64'
+const CHROME_UA = `Mozilla/5.0 (${OS_UA}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${process.versions.chrome.split('.')[0]}.0.0.0 Safari/537.36`
 
 function load(w: BrowserWindow, query: Record<string, string> = {}) {
   const search = new URLSearchParams(query).toString()
@@ -64,7 +80,8 @@ const host: Host = {
     return r.canceled ? undefined : r.filePaths[0]
   },
   async openFiles() {
-    const r = await dialog.showOpenDialog(win!, { title: 'Ajouter des documents', properties: ['openFile', 'multiSelections'] })
+    // Fenêtre au premier plan : la fiche à part peut aussi ajouter des documents.
+    const r = await dialog.showOpenDialog(BrowserWindow.getFocusedWindow() ?? win!, { title: 'Ajouter des documents', properties: ['openFile', 'multiSelections'] })
     return r.canceled ? [] : r.filePaths
   },
   trashItem: (p) => shell.trashItem(p),
@@ -72,6 +89,27 @@ const host: Host = {
     const filters = process.platform === 'win32' ? [{ name: 'Google Chrome', extensions: ['exe'] }] : undefined
     const r = await dialog.showOpenDialog(win!, { title: 'Google Chrome', properties: ['openFile'], filters })
     return r.canceled ? undefined : r.filePaths[0]
+  },
+  openSheetWindow(id, name) {
+    if (reuse(sheets, id)) return
+    const w = new BrowserWindow({ width: 400, height: 640, minWidth: 340, minHeight: 420, show: false, title: `Fiche · ${name}`, backgroundColor: '#0e121a', webPreferences })
+    w.setAlwaysOnTop(true, 'floating')
+    w.once('ready-to-show', () => w.show())
+    w.on('closed', () => sheets.get(id) === w && sheets.delete(id))
+    sheets.set(id, w)
+    void load(w, { view: 'sheet', profile: id })
+  },
+  openMailWindow(id, email, url) {
+    if (reuse(mails, id)) return
+    // Session persistante propre à chaque boîte : on y reste connecté, sans mélange avec les autres.
+    const ses = session.fromPartition(`persist:mail-${id}`)
+    ses.setUserAgent(CHROME_UA)
+    ses.setPermissionRequestHandler((_wc, _permission, cb) => cb(false))
+    const w = new BrowserWindow({ width: 1180, height: 820, title: email, webPreferences: { session: ses, sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false } })
+    w.on('page-title-updated', (e) => e.preventDefault())
+    w.on('closed', () => mails.get(id) === w && mails.delete(id))
+    mails.set(id, w)
+    void w.loadURL(url)
   },
   openPath: (p) => void shell.openPath(p),
   openUrl: (u) => void shell.openExternal(u),
@@ -101,6 +139,14 @@ function createWindow() {
 
 // Aucune fenêtre ni navigation hors de l'app ; les liens https s'ouvrent dans le navigateur par défaut.
 app.on('web-contents-created', (_e, wc) => {
+  // Boîtes mail (session à part, sans preload donc sans API) : pages et fenêtres https uniquement.
+  if (wc.session !== session.defaultSession) {
+    wc.setWindowOpenHandler(({ url }) => (url.startsWith('https://') ? { action: 'allow' } : { action: 'deny' }))
+    wc.on('will-navigate', (ev, url) => {
+      if (!url.startsWith('https://')) ev.preventDefault()
+    })
+    return
+  }
   wc.setWindowOpenHandler(({ url }) => {
     if (url.startsWith('https://')) void shell.openExternal(url)
     return { action: 'deny' }
@@ -127,7 +173,8 @@ app.on('before-quit', (e) => {
 app.on('window-all-closed', () => app.quit())
 
 void app.whenReady().then(() => {
-  session.defaultSession.setPermissionRequestHandler((_wc, _permission, cb) => cb(false))
+  // Pages de l'app : seule la copie (boutons « Copier ») est permise, tout le reste est refusé.
+  session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => cb(permission === 'clipboard-sanitized-write'))
   core = createCore(host)
   registerIpc(core, trusted)
   createWindow()

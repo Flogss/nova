@@ -39,7 +39,7 @@ export function Sidebar({ view, onNavigate, state }: { view: View; onNavigate: (
   const counts: Partial<Record<View, number>> = {
     profiles: state.profiles.length,
     proxies: state.proxies.length,
-    mail: state.profiles.filter((p) => p.identity?.email).length,
+    mail: state.profiles.filter((p) => p.identity?.email).length + state.mails.length,
     parcels: state.parcels.length,
   }
   return (

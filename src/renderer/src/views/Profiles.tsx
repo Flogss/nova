@@ -173,7 +173,7 @@ function ProfileCard({ p, proxy, running, onScore, onLaunch, onEdit, onSheet }: 
           </Chip>
         </div>
         <div className="mt-auto pt-3.5 flex items-center justify-between gap-2">
-          <span className="text-[11px] text-t3 truncate">{proxy ? proxyLabel(proxy) : 'Aucun proxy'}</span>
+          <span className="text-[11px] text-t3 truncate">{p.network === 'tethering' ? `Téléphone${p.tetherTest?.city ? ` · ${p.tetherTest.city}` : ''}` : proxy ? proxyLabel(proxy) : 'Aucun proxy'}</span>
           <IconButton icon={IdCard} label="Fiche et documents" onClick={() => onSheet(p.id)} className="ml-auto shrink-0 size-[26px]" />
           <button
             type="button"

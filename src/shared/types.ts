@@ -28,6 +28,8 @@ export type Manifest = z.infer<typeof S.ManifestZ>
 export type Identity = z.infer<typeof S.IdentityZ>
 export type Parcel = z.infer<typeof S.ParcelZ>
 export type ParcelInput = z.infer<typeof S.ParcelInputZ>
+export type MailAccount = z.infer<typeof S.MailAccountZ>
+export type MailInput = z.infer<typeof S.MailInputZ>
 
 /** Fichier du dossier « documents » d'un profil. */
 export interface ProfileDocument { name: string; size: number; addedAt: string }
@@ -51,6 +53,7 @@ export interface AppState {
   settings: Settings
   running: string[]
   parcels: Parcel[]
+  mails: MailAccount[]
   engine: EngineInfo
   /** Contrôles après lancement en cours/terminés, par profil lancé (toast natif). */
   leaks: Record<string, LiveLeak>
@@ -155,4 +158,12 @@ export interface Api {
   openInProfile(id: string, url: string): Promise<void>
   addParcels(input: ParcelInput): Promise<number>
   deleteParcel(id: string): Promise<void>
+  /** Test de la connexion directe (partage de connexion du téléphone) : IP mobile exigée. */
+  testConnection(): Promise<ProxyTestResult>
+  /** Fiche du profil dans une fenêtre à part, toujours au premier plan. */
+  openSheetWindow(id: string): Promise<void>
+  addMail(input: MailInput): Promise<void>
+  deleteMail(id: string): Promise<void>
+  /** Dans le profil relié, sinon dans une fenêtre de l'application avec sa propre session. */
+  openMail(id: string): Promise<void>
 }

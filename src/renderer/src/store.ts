@@ -11,13 +11,13 @@ function set(s: AppState) {
   subs.forEach((f) => f())
 }
 
-/** Branche le store sur l'API (une seule fois). */
-export function startStore() {
+/** Branche le store sur l'API (une seule fois). Les fenêtres secondaires n'affichent pas les toasts de l'app. */
+export function startStore(appToasts = true) {
   if (started) return
   started = true
   api.onState(set)
   api.onEvent((e) => {
-    if (e.type === 'toast') toast(e.level, e.message)
+    if (appToasts && e.type === 'toast') toast(e.level, e.message)
   })
   void api.getState().then((s) => {
     if (!state) set(s)

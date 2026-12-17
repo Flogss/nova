@@ -10,6 +10,7 @@ function fakeHost(dataDir: string) {
   const events: AppEvent[] = []
   const picked: string[] = []
   const trashed: string[] = []
+  const opened: string[] = []
   const host: Host = {
     dataDir, version: '0.0.0-test',
     seal: (s) => `x:${Buffer.from(s).toString('hex')}`,
@@ -19,13 +20,46 @@ function fakeHost(dataDir: string) {
     saveFile: async () => undefined, openFile: async () => undefined, chooseChrome: async () => undefined,
     openPath: () => {}, openUrl: () => {}, popupMenu: () => {},
     openFiles: async () => picked.splice(0), trashItem: async (p) => { trashed.push(p) },
+    openSheetWindow: (id) => { opened.push(`sheet:${id}`) }, openMailWindow: (id, _title, url) => { opened.push(`mail:${id}:${url}`) },
   }
-  return { host, events, picked, trashed }
+  return { host, events, picked, trashed, opened }
 }
 const proxyInput = { protocol: 'http' as const, host: '203.0.113.9', port: 8080, username: 'u', password: 'motdepasse-secret', type: 'residential' as const, mode: 'static' as const }
 const cookies = { target: 100, generateOnCreate: false }
 
 describe('cœur', () => {
+  it('partage de connexion sans proxy, fiche à part, mails avec ou sans profil', async () => {
+    const { host, opened } = fakeHost(mkdtempSync(join(tmpdir(), 'feur-core-')))
+    const core = createCore(host)
+    try {
+      const px = await core.addProxy(proxyInput)
+      const t = await core.createProfile({ name: 'Téléphone', network: 'tethering', proxyId: px.id, cookies })
+      expect([t.network, t.proxyId]).toEqual(['tethering', undefined])
+      // Le proxy demandé n'a pas été pris : un autre profil peut l'avoir.
+      const a = await core.createProfile({ name: 'Proxy', proxyId: px.id, cookies })
+      expect((await core.updateProfile(a.id, { network: 'tethering' })).proxyId).toBeUndefined()
+      const back = await core.updateProfile(a.id, { proxyId: px.id })
+      expect([back.network, back.proxyId]).toEqual([undefined, px.id])
+
+      await core.openSheetWindow(t.id)
+      await expect(core.openSheetWindow('inconnu')).rejects.toThrow('Profil introuvable')
+      await core.addMail({ email: 'boite@outlook.example' })
+      await core.addMail({ email: 'pro@outlook.example', profileId: t.id, note: 'Pro' })
+      await expect(core.addMail({ email: 'BOITE@outlook.example' })).rejects.toThrow('déjà dans la liste')
+      await core.updateProfile(a.id, { identity: { email: 'fiche@outlook.example' } })
+      await expect(core.addMail({ email: 'fiche@outlook.example' })).rejects.toThrow('fiche de « Proxy »')
+      const free = (await core.getState()).mails.find((m) => !m.profileId)!
+      await core.openMail(free.id)
+      expect(opened).toEqual([`sheet:${t.id}`, `mail:${free.id}:https://outlook.live.com/mail/0/`])
+      await core.deleteProfile(t.id)
+      expect((await core.getState()).mails.map((m) => [m.email, m.profileId])).toEqual([['boite@outlook.example', undefined], ['pro@outlook.example', undefined]])
+      await core.deleteMail(free.id)
+      expect((await core.getState()).mails.map((m) => m.email)).toEqual(['pro@outlook.example'])
+    } finally {
+      await core.shutdown()
+    }
+  })
+
   it('mot de passe jamais exposé, proxy exclusif, persistance', async () => {
     const { host } = fakeHost(mkdtempSync(join(tmpdir(), 'feur-core-')))
     const core = createCore(host)

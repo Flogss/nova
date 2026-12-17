@@ -22,4 +22,5 @@ export const DNSBL_ZONES = ['zen.spamhaus.org', 'bl.spamcop.net', 'dnsbl.dronebl
 /** Un test de proxy plus récent que ça est réutilisé (vérification avant lancement, contrôles). */
 /** Score de fraude IPQualityScore à partir duquel l'IP est jugée suspecte (seuil recommandé par IPQS). */
 export const FRAUD_RISKY = 75
+export const OUTLOOK_URL = 'https://outlook.live.com/mail/0/'
 export const PROXY_TEST_TTL_MS = 10 * 60 * 1000

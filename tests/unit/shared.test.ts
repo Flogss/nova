@@ -5,7 +5,7 @@ import { parseProxyLine, parseProxyList } from '../../src/shared/proxyparse'
 import { ageOn, colorForIndex, detectCarrier, initialsOf, parseTrackingNumbers, proxyLabel, proxyMeta, proxyLocation, trackingUrl } from '../../src/shared/derive'
 import { IdentityInputZ } from '../../src/shared/schemas'
 import { computeDashboard } from '../../src/shared/stats'
-import { autoSettings, makeProfile, pickWindow } from '../../src/shared/profile'
+import { applyProfilePatch, autoSettings, expectedChecks, makeProfile, pickWindow, tetherSource } from '../../src/shared/profile'
 import { countryName, languagesFor } from '../../src/shared/countries'
 import { mulberry32, uniqueSeed } from '../../src/shared/random'
 import type { Profile, ProxyTestResult, Session } from '../../src/shared/types'
@@ -177,6 +177,30 @@ describe('dérivations', () => {
     )
     expect(p).toMatchObject({ initials: 'AF', color: 'orange', targetSite: 'amazon.fr', presetId: 'amazon', country: 'FR', timezone: 'Europe/Paris', status: 'ready' })
     expect(p.fingerprint.window.height).toBeLessThanOrEqual(1040)
+  })
+
+  it('partage de connexion : aucun proxy, contrôles et score adaptés', () => {
+    const engine = { os: 'windows' as const, osLabel: 'Windows 11', major: 150 }
+    const p = makeProfile(
+      { name: 'Téléphone', network: 'tethering', proxyId: 'x', cookies: { target: 300, generateOnCreate: false } },
+      { id: 'id', now, index: 0, seed: 7, proxyTest: undefined, engine, screen: { width: 1920, height: 1080 }, workArea: { width: 1920, height: 1040 }, noiseDefault: true },
+    )
+    expect([p.network, p.proxyId]).toEqual(['tethering', undefined])
+    const checks = expectedChecks(p, tetherSource(p), { ...engine, found: true })
+    expect(checks.find((c) => c.key === 'proxy')).toMatchObject({ label: 'Connexion', value: 'Téléphone · IP mobile exigée' })
+    expect(checks.find((c) => c.key === 'webrtc')?.value).toBe('IP du téléphone uniquement')
+    const ip = (x: Profile) => computeScore(x, tetherSource(x), { seedUnique: true, now }).criteria.find((c) => c.key === 'ipStable')
+    expect(ip(p)).toMatchObject({ points: 0, hints: ['Connexion jamais testée : lancez le profil une fois.'] })
+    // IP mobile : elle change à chaque reconnexion, sans pénalité.
+    expect(ip({ ...p, tetherTest: { ...parisTest, detectedType: 'mobile' } })?.points).toBe(10)
+  })
+
+  it('modification : passer au partage libère le proxy, choisir un proxy le quitte', () => {
+    const p = fixture()
+    applyProfilePatch(p, { network: 'tethering' }, () => undefined)
+    expect([p.network, p.proxyId]).toEqual(['tethering', undefined])
+    applyProfilePatch(p, { proxyId: 'x2' }, () => parisTest)
+    expect([p.network, p.proxyId]).toEqual([undefined, 'x2'])
   })
 })
 

@@ -8,11 +8,11 @@ import type {
   ProfileDocument, PublicProxy, Session, Size,
 } from '../shared/types'
 import { APP_NAME, FILE_EXT } from '../shared/brand'
-import { PROXY_TEST_TTL_MS } from '../shared/constants'
+import { OUTLOOK_URL, PROXY_TEST_TTL_MS } from '../shared/constants'
 import { countryFromLocale, countryName, ipPhrase } from '../shared/countries'
 import { colorForIndex, detectCarrier, initialsOf, parseTrackingNumbers } from '../shared/derive'
 import { resolveSite } from '../shared/presets'
-import { applyProfilePatch, autoSettings, expectedChecks, makeProfile } from '../shared/profile'
+import { applyProfilePatch, autoSettings, expectedChecks, makeProfile, tetherSource } from '../shared/profile'
 import { parseProxyList } from '../shared/proxyparse'
 import { uniqueSeed } from '../shared/random'
 import { ProxyInputZ } from '../shared/schemas'
@@ -21,6 +21,7 @@ import { computeDashboard } from '../shared/stats'
 import { detectChrome } from './engine/chrome'
 import { evaluateLeaks, probePage } from './engine/checks'
 import { minimizeWindow, openContext } from './engine/launcher'
+import { networkSignature, onIphoneHotspot } from './proxy/network'
 import { openRelay, type Relay, type Upstream } from './proxy/relay'
 import { runProxyTest } from './proxy/tester'
 import { runRobot } from './robot/robot'
@@ -50,6 +51,10 @@ export interface Host {
   /** Corbeille du système : récupérable, contrairement à une suppression. */
   trashItem(path: string): Promise<void>
   chooseChrome(): Promise<string | undefined>
+  /** Fiche d'un profil dans sa propre fenêtre, gardée au premier plan. */
+  openSheetWindow(profileId: string, title: string): void
+  /** Boîte mail sans profil : fenêtre de l'app avec sa propre session, sur la connexion de l'ordinateur. */
+  openMailWindow(mailId: string, title: string, url: string): void
   openPath(path: string): void
   openUrl(url: string): void
   popupMenu(items: MenuItem[]): void
@@ -65,6 +70,8 @@ const BLACKHOLE = 'http://127.0.0.1:9'
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const nowIso = () => new Date().toISOString()
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e)).split('\n')[0]
+const NO_TETHER = "Partage de connexion non détecté : connectez l'ordinateur au partage de connexion de votre téléphone (l'IP actuelle n'est pas une IP mobile)."
+const tetherTaken = (name: string) => `« ${name} » utilise déjà le partage de connexion : un seul profil à la fois sur la même IP.`
 
 export function createCore(host: Host): Core {
   const dbFile = join(host.dataDir, 'data', 'db.json')
@@ -90,6 +97,9 @@ export function createCore(host: Host): Core {
   }
   const alive = (p: Profile) => db.profiles.includes(p)
   const proxyOf = (p: Profile) => db.proxies.find((x) => x.id === p.proxyId)
+  const tethering = (p: Profile) => p.network === 'tethering'
+  /** Source réseau du profil pour le score et les contrôles : son proxy, ou le partage de connexion. */
+  const sourceOf = (p: Profile) => tetherSource(p) ?? proxyOf(p)
   const owner = (proxyId: string) => db.profiles.find((p) => p.proxyId === proxyId)
   const seeds = () => db.profiles.map((p) => p.fingerprint.seed)
   const seedUnique = (p: Profile) => db.profiles.filter((x) => x.fingerprint.seed === p.fingerprint.seed).length === 1
@@ -114,11 +124,11 @@ export function createCore(host: Host): Core {
     const { passwordEnc, ...rest } = x
     return { ...rest, hasPassword: !!passwordEnc, assignedProfileId: owner(x.id)?.id }
   }
-  const scoreOf = (p: Profile) => computeScore(p, proxyOf(p), { seedUnique: seedUnique(p), installedMajor: engine.major })
+  const scoreOf = (p: Profile) => computeScore(p, sourceOf(p), { seedUnique: seedUnique(p), installedMajor: engine.major })
   function snapshot(): AppState {
     for (const p of db.profiles) p.score = scoreOf(p).total
     return structuredClone({
-      profiles: db.profiles, proxies: db.proxies.map(pub), groups: db.groups, settings: db.settings, running: running(), engine, parcels: db.parcels,
+      profiles: db.profiles, proxies: db.proxies.map(pub), groups: db.groups, settings: db.settings, running: running(), engine, parcels: db.parcels, mails: db.mails,
       leaks, dataDir: host.dataDir, version: host.version,
     })
   }
@@ -135,7 +145,7 @@ export function createCore(host: Host): Core {
 
   // ---------- proxys ----------
 
-  const test = (u: Upstream, type: ProxyType, eventId: string, required?: string) =>
+  const test = (u: Upstream | null, type: ProxyType, eventId: string, required?: string) =>
     runProxyTest(u, type, {
       provider: db.settings.ipIntel.provider, apiKey: db.settings.ipIntel.apiKey, fraudKey: db.settings.ipIntel.fraudKey, latencyWarnMs: db.settings.latencyWarnMs, requiredCountry: required,
       emit: (step, status, value) => emit({ type: 'proxy-test-step', proxyId: eventId, step, status, value }),
@@ -149,6 +159,38 @@ export function createCore(host: Host): Core {
       push()
     }
     return r
+  }
+
+  // ---------- partage de connexion (profil sans proxy) ----------
+
+  /** Dernier test de la connexion directe : réutilisé tant que le réseau de l'ordinateur ne change pas. */
+  let lastNet: { sig: string; r: ProxyTestResult; mobile: boolean; at: number } | undefined
+  async function checkConnection(eventId: string, required?: string, fresh = false) {
+    const sig = networkSignature()
+    if (!fresh && lastNet?.sig === sig && lastNet.r.ok && Date.now() - lastNet.at < PROXY_TEST_TTL_MS) return lastNet
+    const r = await test(null, 'mobile', eventId, required)
+    // IP cellulaire selon le service IP, ou ordinateur relié seulement au partage de connexion d'un iPhone.
+    const mobile = r.ok && (r.detectedType === 'mobile' || onIphoneHotspot(sig))
+    if (mobile) r.detectedType = 'mobile'
+    else if (r.ok) Object.assign(r, { health: 'risky', reasons: [...r.reasons, "IP non mobile : l'ordinateur n'est pas sur le partage de connexion d'un téléphone."] })
+    lastNet = { sig, r, mobile, at: Date.now() }
+    return lastNet
+  }
+  /** Test mobile encore valable pour le réseau actuel (création, passage au partage de connexion). */
+  const freshNet = () => (lastNet?.mobile && lastNet.sig === networkSignature() ? lastNet.r : undefined)
+  /** Tous les profils en partage de connexion sortent par la même IP : un seul à la fois. */
+  const tetherBusy = (id: string) => db.profiles.find((x) => x.id !== id && tethering(x) && runtimes.has(x.id) && runtimes.get(x.id)!.kind !== 'transfer')
+  /** Garde du relais : si le réseau de l'ordinateur change (partage coupé, Wi-Fi repris), plus rien ne sort pour ce profil. */
+  function netGuard(p: Profile, sig: string) {
+    let warned = false
+    return () => {
+      const ok = networkSignature() === sig
+      if (!ok && !warned) {
+        warned = true
+        toast('error', `${p.name} : partage de connexion perdu, connexions du profil bloquées. Fermez le profil et relancez-le.`)
+      }
+      return ok
+    }
   }
 
   function addProxyRaw(input: ProxyInput): Proxy {
@@ -174,9 +216,12 @@ export function createCore(host: Host): Core {
 
   async function preChecks(p: Profile) {
     const px = proxyOf(p)
-    const checks = expectedChecks(p, px, engine)
+    const tether = tethering(p)
+    const who = tether ? 'du téléphone' : 'du proxy'
+    const checks = expectedChecks(p, sourceOf(p), engine)
     const send = (c: LaunchCheck) => emit({ type: 'launch-check', id: p.id, check: { ...c } })
-    let t = px?.lastTest
+    let t = tether ? p.tetherTest : px?.lastTest
+    let sig: string | undefined
     for (const c of checks) {
       const started = Date.now()
       c.status = 'running'
@@ -188,7 +233,18 @@ export function createCore(host: Host): Core {
       }
       if (c.key === 'browser' && !engine.found) return fail('Google Chrome est introuvable : installez-le ou indiquez son chemin dans les réglages.')
       if (c.key === 'fingerprint' && p.fingerprint.noise && !seedUnique(p)) return fail("Empreinte identique à celle d'un autre profil.", 'regenerateFingerprint')
-      if (c.key === 'proxy') {
+      if (c.key === 'proxy' && tether) {
+        const busy = tetherBusy(p.id)
+        if (busy) return fail(tetherTaken(busy.name))
+        const net = await checkConnection('tether', requiredCountry(p))
+        t = p.tetherTest = net.r
+        sig = net.sig
+        push()
+        if (!t.ok) return fail('Pas de connexion internet.')
+        if (!net.mobile) return fail(NO_TETHER)
+        if (t.blacklists.some((b) => b.listed)) return fail("IP du téléphone en liste noire : activez puis coupez le mode avion du téléphone pour changer d'IP.")
+        c.value = expectedChecks(p, sourceOf(p), engine).find((x) => x.key === 'proxy')!.value
+      } else if (c.key === 'proxy') {
         if (!px) return fail('Aucun proxy attribué à ce profil.', 'changeProxy')
         if (!t?.ok || Date.now() - Date.parse(t.at) > PROXY_TEST_TTL_MS) t = await testStored(px)
         if (!t.ok) return fail('Proxy injoignable.', 'changeProxy')
@@ -196,7 +252,7 @@ export function createCore(host: Host): Core {
         c.value = expectedChecks(p, px, engine).find((x) => x.key === 'proxy')!.value
       }
       const req = requiredCountry(p)
-      if (c.key === 'site' && req && t?.country !== req) return fail(`Le site exige une ${ipPhrase(req)} (proxy : ${countryName(t?.country) ?? 'inconnu'}).`, 'changeProxy')
+      if (c.key === 'site' && req && t?.country !== req) return fail(`Le site exige une ${ipPhrase(req)} (${tether ? 'téléphone' : 'proxy'} : ${countryName(t?.country) ?? 'inconnu'}).`, 'changeProxy')
       if (c.key === 'timezone' || c.key === 'language') {
         const bad = c.key === 'timezone' ? !!t?.timezone && p.timezone !== t.timezone : !!t?.country && countryFromLocale(p.locale) !== t.country
         if (bad && p.auto) {
@@ -204,7 +260,7 @@ export function createCore(host: Host): Core {
           p.updatedAt = nowIso()
           push()
         } else if (bad) {
-          return fail(c.key === 'timezone' ? `Fuseau du proxy : ${t?.timezone}.` : `Le proxy est situé ${countryName(t?.country) ? `en ${countryName(t?.country)}` : 'ailleurs'}.`, 'alignSettings')
+          return fail(c.key === 'timezone' ? `Fuseau ${who} : ${t?.timezone}.` : `IP ${who} située ${countryName(t?.country) ? `en ${countryName(t?.country)}` : 'ailleurs'}.`, 'alignSettings')
         }
         c.value = c.key === 'timezone' ? p.timezone : p.locale
       }
@@ -218,7 +274,7 @@ export function createCore(host: Host): Core {
       c.status = 'ok'
       send(c)
     }
-    return { ok: true as const, checks, px: px!, test: t }
+    return { ok: true as const, checks, px: tether ? undefined : px, test: t, sig }
   }
 
   async function fetchRealIp(): Promise<string | undefined> {
@@ -238,7 +294,8 @@ export function createCore(host: Host): Core {
     host.showToast(p.id, { x: pos.x + p.fingerprint.window.width - 300 - 24, y: pos.y + 96, width: 300, height: 236 })
     try {
       const page = ctx.pages()[0] ?? (await ctx.newPage())
-      const [probe, realIp] = await Promise.all([probePage(page), fetchRealIp()])
+      // En partage de connexion, l'IP de l'ordinateur est celle du téléphone : rien à comparer.
+      const [probe, realIp] = await Promise.all([probePage(page), tethering(p) ? undefined : fetchRealIp()])
       const v = evaluateLeaks(p, probe, { test, realIp, seedUnique: seedUnique(p) })
       for (let i = 0; i < v.steps.length; i++) {
         const l = leaks[p.id]
@@ -328,10 +385,23 @@ export function createCore(host: Host): Core {
   async function runPass(id: string, mode: 'accelerated' | 'normal') {
     const p = db.profiles.find((x) => x.id === id)
     if (!p || runtimes.has(id) || p.status !== 'ready') return
+    const tether = tethering(p)
     const px = proxyOf(p)
-    if (!px || !engine.found || !engine.path) {
-      toast('error', `${p.name} : ${!px ? 'aucun proxy attribué' : 'Google Chrome introuvable'}, cookies non générés.`)
+    if ((!tether && !px) || !engine.found || !engine.path) {
+      toast('error', `${p.name} : ${!tether && !px ? 'aucun proxy attribué' : 'Google Chrome introuvable'}, cookies non générés.`)
       return
+    }
+    let sig: string | undefined
+    if (tether) {
+      const net = await checkConnection('tether')
+      if (runtimes.has(id) || !alive(p) || p.status !== 'ready') return
+      const busy = tetherBusy(id)
+      if (!net.mobile || busy) {
+        if (mode === 'accelerated') toast('error', `${p.name} : ${busy ? tetherTaken(busy.name) : NO_TETHER} Cookies non générés.`)
+        return
+      }
+      p.tetherTest = net.r
+      sig = net.sig
     }
     const kind = mode === 'accelerated' ? 'generation' : 'warmup'
     const rt: Runtime = { kind, index: -1, abort: new AbortController() }
@@ -343,7 +413,7 @@ export function createCore(host: Host): Core {
     push()
     const session: Session = { id: randomUUID(), profileId: id, kind, startedAt: nowIso() }
     try {
-      rt.relay = await openRelay(upstream(px))
+      rt.relay = await openRelay(sig ? null : upstream(px!), sig ? netGuard(p, sig) : undefined)
       rt.ctx = await openContext({ executablePath: engine.path, userDataDir: profileDir(id), proxyUrl: rt.relay.url, profile: p, position: { x: 40, y: 40 }, robot: true })
       await minimizeWindow(rt.ctx, rt.ctx.pages()[0] ?? (await rt.ctx.newPage())).catch(() => {})
       const site = p.targetSite ? resolveSite(p.targetSite) : null
@@ -406,7 +476,10 @@ export function createCore(host: Host): Core {
 
   const stopScheduler = startScheduler(() => {
     if (!engine.found) return
-    const eligible = db.profiles.filter((p) => proxyOf(p))
+    // Partage de connexion : seulement si l'ordinateur y semble relié (pas de test réseau chaque minute).
+    const sig = networkSignature()
+    const onPhone = onIphoneHotspot(sig) || (lastNet?.sig === sig && lastNet.mobile)
+    const eligible = db.profiles.filter((p) => (tethering(p) ? onPhone : proxyOf(p)))
     for (const p of pickWarmups(eligible, db.settings.warmup, robotsActive(), (id) => runtimes.has(id))) void runPass(p.id, 'normal')
   })
 
@@ -424,13 +497,16 @@ export function createCore(host: Host): Core {
     },
 
     async createProfile(input) {
-      assertFreeProxy(input.proxyId)
-      const px = input.proxyId ? proxy(input.proxyId) : undefined
+      const tether = input.network === 'tethering'
+      if (!tether) assertFreeProxy(input.proxyId)
+      const px = !tether && input.proxyId ? proxy(input.proxyId) : undefined
+      const net = tether ? freshNet() : undefined
       const { screen, workArea } = host.display()
       const p = makeProfile(input, {
-        id: randomUUID(), now: new Date(), index: db.profiles.length, seed: uniqueSeed(seeds()), proxyTest: px?.lastTest, engine, screen, workArea,
+        id: randomUUID(), now: new Date(), index: db.profiles.length, seed: uniqueSeed(seeds()), proxyTest: tether ? net : px?.lastTest, engine, screen, workArea,
         noiseDefault: db.settings.noiseDefault,
       })
+      if (net) p.tetherTest = net
       db.profiles.push(p)
       push()
       if (input.cookies.generateOnCreate) void runPass(p.id, 'accelerated')
@@ -438,7 +514,8 @@ export function createCore(host: Host): Core {
     },
     async updateProfile(id, patch) {
       const p = profile(id)
-      assertFreeProxy(patch.proxyId, id)
+      if (patch.network === 'tethering') p.tetherTest = freshNet() ?? p.tetherTest
+      else assertFreeProxy(patch.proxyId, id)
       applyProfilePatch(p, patch, (pid) => (pid ? db.proxies.find((x) => x.id === pid)?.lastTest : undefined))
       push()
       return structuredClone(p)
@@ -455,7 +532,7 @@ export function createCore(host: Host): Core {
       db.sessions = db.sessions.filter((s) => s.profileId !== id)
       delete leaks[id]
       host.closeToast(id)
-      for (const x of db.parcels) if (x.profileId === id) x.profileId = undefined
+      for (const x of [...db.parcels, ...db.mails]) if (x.profileId === id) x.profileId = undefined
       // Corbeille plutôt que suppression définitive : dossier Chrome et documents restent récupérables.
       const dir = join(host.dataDir, 'profiles', id)
       if (existsSync(dir)) await host.trashItem(dir).catch((e) => toast('error', `Dossier du profil laissé en place : ${msg(e)}`))
@@ -481,13 +558,17 @@ export function createCore(host: Host): Core {
       const pre = await preChecks(p)
       if (!pre.ok) return { launched: false, checks: structuredClone(pre.checks) }
       if (runtimes.has(id)) return { launched: true, checks: structuredClone(pre.checks) }
+      const busy = tethering(p) && tetherBusy(id)
+      if (busy) throw new Error(tetherTaken(busy.name))
 
       const pos = cascade()
       const rt: Runtime = { kind: 'manual', index: pos.index }
       runtimes.set(id, rt)
       let ctx: BrowserContext
       try {
-        rt.relay = await openRelay(upstream(pre.px))
+        // Le relais suit ce qui a été vérifié (le profil a pu changer entre-temps) : jamais de sortie directe sans garde.
+        if (!pre.px && !pre.sig) throw new Error('aucune connexion vérifiée')
+        rt.relay = await openRelay(pre.px ? upstream(pre.px) : null, pre.sig ? netGuard(p, pre.sig) : undefined)
         ctx = rt.ctx = await openContext({ executablePath: assertChrome(), userDataDir: profileDir(id), proxyUrl: rt.relay.url, profile: p, position: pos })
       } catch (e) {
         runtimes.delete(id)
@@ -527,9 +608,14 @@ export function createCore(host: Host): Core {
     },
     async startWarmup(id) {
       const p = profile(id)
-      if (!proxyOf(p)) throw new Error('Aucun proxy attribué à ce profil')
+      if (!tethering(p) && !proxyOf(p)) throw new Error('Aucun proxy attribué à ce profil')
       assertChrome()
       if (runtimes.has(id)) throw new Error('Profil déjà en cours d’utilisation')
+      if (tethering(p)) {
+        const busy = tetherBusy(id)
+        if (busy) throw new Error(tetherTaken(busy.name))
+        if (!(await checkConnection('tether')).mobile) throw new Error(NO_TETHER)
+      }
       void runPass(id, 'normal')
     },
     async cancelWarmup(id) {
@@ -542,14 +628,17 @@ export function createCore(host: Host): Core {
           emit({ type: 'open-edit', id })
           return
         case 'testProxy':
-          if (p.proxyId) await testStored(proxy(p.proxyId))
+          if (tethering(p)) {
+            p.tetherTest = (await checkConnection('tether', requiredCountry(p), true)).r
+            push()
+          } else if (p.proxyId) await testStored(proxy(p.proxyId))
           return
         case 'warmup':
           await api.startWarmup(id)
           return
         case 'alignSettings':
           p.auto = true
-          Object.assign(p, autoSettings(p.targetSite, p.fingerprint.seed, proxyOf(p)?.lastTest))
+          Object.assign(p, autoSettings(p.targetSite, p.fingerprint.seed, sourceOf(p)?.lastTest))
           break
         case 'enableNoise':
           p.fingerprint.noise = true
@@ -574,7 +663,7 @@ export function createCore(host: Host): Core {
           name: p.name, color: p.color, targetSite: p.targetSite, presetId: p.presetId, country: p.country, timezone: p.timezone, locale: p.locale,
           languages: p.languages, geolocation: p.geolocation, auto: p.auto, fingerprint: p.fingerprint, visitedDomains: p.visitedDomains,
           createdAt: p.createdAt, cookies: { target: p.cookies.target, count: p.cookies.count }, warmup: { sessions: p.warmup.sessions, lastAt: p.warmup.lastAt },
-          identity: p.identity,
+          identity: p.identity, network: p.network,
         },
         proxy: px && {
           protocol: px.protocol, host: px.host, port: px.port, username: px.username, password: host.unseal(px.passwordEnc), type: px.type, mode: px.mode,
@@ -806,6 +895,31 @@ export function createCore(host: Host): Core {
     async deleteParcel(id) {
       db.parcels = db.parcels.filter((x) => x.id !== id)
       push()
+    },
+    async testConnection() {
+      return (await checkConnection('tether', undefined, true)).r
+    },
+    async openSheetWindow(id) {
+      host.openSheetWindow(id, profile(id).name)
+    },
+    async addMail(input) {
+      if (input.profileId) profile(input.profileId)
+      const email = input.email.toLowerCase()
+      if (db.mails.some((m) => m.email.toLowerCase() === email)) throw new Error('Ce mail est déjà dans la liste')
+      const holder = db.profiles.find((p) => p.identity?.email?.toLowerCase() === email)
+      if (holder) throw new Error(`Ce mail est déjà dans la fiche de « ${holder.name} »`)
+      db.mails.push({ id: randomUUID(), email: input.email, profileId: input.profileId, note: input.note || undefined, createdAt: nowIso() })
+      push()
+    },
+    async deleteMail(id) {
+      db.mails = db.mails.filter((m) => m.id !== id)
+      push()
+    },
+    async openMail(id) {
+      const m = db.mails.find((x) => x.id === id)
+      if (!m) throw new Error('Mail introuvable')
+      if (m.profileId) return api.openInProfile(m.profileId, OUTLOOK_URL)
+      host.openMailWindow(m.id, m.email, OUTLOOK_URL)
     },
 
     async shutdown() {

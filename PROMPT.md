@@ -1207,9 +1207,10 @@ Tout est vert → lancement (§8.5), puis contrôles après lancement (§8.7) et
 - Suppression d'un profil : son dossier part dans la corbeille (`shell.trashItem`).
 
 ### 21.2 Onglet Mail
-- Liste des profils dont la fiche a un mail ; « Relier un profil… » ouvre la fiche d'un profil sans mail.
-- « Ouvrir Outlook » : `openInProfile(id, 'https://outlook.live.com/mail/0/')` lance le profil si besoin (contrôles §13), attend les contrôles anti-fuite et n'ouvre l'onglet que s'ils passent. Refusé si un robot ou un transfert utilise le profil.
-- La connexion au compte se fait à la main, une fois, dans le profil. Pas de lecture des mails par l'application.
+- Liste : les mails des fiches, plus les boîtes ajoutées dans l'onglet (`db.mails` : `MailAccount { id, email, profileId?, note?, createdAt }`, validé par `MailInputZ`). Tri par adresse. Une adresse déjà ajoutée (casse ignorée) ou présente dans une fiche est refusée (« Ce mail est déjà dans la fiche de « X » »).
+- « Ouvrir Outlook » (`OUTLOOK_URL`) : avec un profil, `openInProfile(id, OUTLOOK_URL)` lance le profil si besoin (contrôles §13), attend les contrôles anti-fuite et n'ouvre l'onglet que s'ils passent ; refusé si un robot ou un transfert utilise le profil.
+- Sans profil : `openMailWindow` ouvre une fenêtre de l'app avec la session persistante `persist:mail-<id>` (une par boîte), sans preload (pas d'accès à l'API), permissions refusées, UA de Chrome ordinaire (ni « Electron » ni nom d'app), pages et fenêtres https uniquement. Elle passe par la connexion de l'ordinateur, sans proxy.
+- Suppression d'un profil : ses boîtes restent, déliées. La connexion au compte se fait à la main, une fois. Pas de lecture des mails par l'application.
 
 ### 21.3 Onglet Suivi
 - Numéros collés (lignes, virgules, espaces) : `parseTrackingNumbers` (8 à 35 caractères, au moins un chiffre, sans doublon ; une ligne « 1Z 999 AA1 … » compte pour un seul numéro UPS).
@@ -1220,3 +1221,15 @@ Tout est vert → lancement (§8.5), puis contrôles après lancement (§8.7) et
 - Étape « fraud » du test de proxy (§9), après les listes noires : IPQualityScore (`/api/json/ip/<clé>/<ip>?strictness=1&allow_public_access_points=true`), interrogé à travers le relais du proxy testé.
 - Clé gratuite dans Réglages → Test de proxy → « Clé IPQualityScore ». Sans clé : tuile « sans clé ». Clé refusée ou quota épuisé : tuile « indisponible », verdict inchangé.
 - Score ≥ `FRAUD_RISKY` (75) : raison « Score de fraude élevé », proxy « à risque ». Affiché en tuile, dans la colonne « Fraude » des proxys (rouge au-delà du seuil) et dans le détail.
+
+### 21.5 Partage de connexion (profil sans proxy)
+- `Profile.network = 'tethering'` (absent = proxy). Choix « Connexion : Proxy / Partage de connexion » dans la modale du profil ; passer au partage libère le proxy, choisir un proxy quitte le partage (`applyProfilePatch`).
+- Test de la connexion (`testConnection`, `runProxyTest(null, …)` : agent direct, mêmes étapes que §9). IP mobile = drapeau `mobile` du service IP, ou ordinateur relié **seulement** au partage d'un iPhone (`onIphoneHotspot` : toutes les IPv4 en 172.20.10.2–14). Sinon raison « IP non mobile » et verdict « IP non mobile ». Résultat gardé dans `Profile.tetherTest` et réutilisé 10 min tant que `networkSignature()` (IPv4 des interfaces réelles, VPN compris) ne change pas.
+- Lancement (§13), contrôle « Connexion » : refusé sans internet, sans IP mobile, si l'IP est en liste noire (conseil : mode avion), ou si un autre profil en partage est ouvert (un seul à la fois : même IP). Pas de comparaison avec l'IP réelle après lancement (c'est la même).
+- Relais local sans amont (`openRelay(null, allow)`) : chaque nouvelle connexion vérifie que la signature réseau n'a pas changé ; sinon `RequestError` 503 et toast « partage de connexion perdu, connexions du profil bloquées ».
+- Robot : réchauffement seulement si l'ordinateur semble sur le partage ; génération à la création refusée avec un toast sinon. Score : critère « Qualité de la connexion », IP stable 10/10 dès le premier test (une IP mobile change à chaque reconnexion).
+
+### 21.6 Fiche dans une fenêtre à part
+- Bouton « Fenêtre à part » de la fiche (enregistre d'abord les modifications) : `openSheetWindow(id)` ouvre `?view=sheet&profile=<id>` (400×640, au premier plan, une seule fenêtre par profil). Même éditeur que la modale : boutons « Copier » par champ (date au format jj/mm/aaaa), documents, « Enregistrer ».
+- Synchronisation : la fiche suit l'état tant qu'elle n'est pas modifiée ; documents relus au retour du focus. Profil supprimé : « Ce profil a été supprimé. »
+- Pages de l'app : seule la permission `clipboard-sanitized-write` est accordée (copie), tout le reste est refusé.

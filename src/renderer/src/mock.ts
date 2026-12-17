@@ -1,17 +1,18 @@
 // API simulée du mode démo web (`npm run dev:web`). Jamais incluse dans le build Electron (__WEB_DEMO__ = false).
 // Elle implémente exactement l'interface Api en mémoire, avec les données et le rythme de la vidéo (PROMPT.md §7.13, §20.2).
 import type {
-  Api, AppEvent, AppState, CardColor, CountryCode, EngineInfo, Group, Identity, LaunchCheck, LiveLeak, Parcel, Profile, ProfileDocument,
+  Api, AppEvent, AppState, CardColor, CountryCode, EngineInfo, Group, Identity, LaunchCheck, LiveLeak, MailAccount, Parcel, Profile, ProfileDocument,
   Proxy, ProxyInput, ProxyMode, ProxyTestResult, ProxyTestStep, ProxyType, PublicProxy, Session, Settings,
 } from '../../shared/types'
-import { DEFAULT_SETTINGS, DNSBL_ZONES } from '../../shared/constants'
+import { DEFAULT_SETTINGS, DNSBL_ZONES, OUTLOOK_URL } from '../../shared/constants'
 import { COUNTRIES, countryName } from '../../shared/countries'
 import { PROXY_TYPE_TILE, colorForIndex, detectCarrier, initialsOf, parseTrackingNumbers, proxyLocation } from '../../shared/derive'
 import { fmtMs } from '../../shared/format'
 import { resolveSite } from '../../shared/presets'
-import { applyProfilePatch, autoSettings, expectedChecks, makeProfile, pickWindow } from '../../shared/profile'
+import { applyProfilePatch, autoSettings, expectedChecks, makeProfile, pickWindow, tetherSource } from '../../shared/profile'
 import { parseProxyList } from '../../shared/proxyparse'
 import { mulberry32, uniqueSeed } from '../../shared/random'
+import { MailInputZ } from '../../shared/schemas'
 import { computeScore } from '../../shared/score'
 import { computeDashboard } from '../../shared/stats'
 
@@ -142,6 +143,10 @@ export function createMockApi(): Api {
     { id: 'pc-1', carrier: 'ups', number: '1Z999AA10123456784', profileId: 'cu', note: 'Commande Amazon', createdAt: new Date(now - DAY).toISOString() },
     { id: 'pc-2', carrier: 'dhl', number: '1234567890', profileId: 'bf', note: 'Retour', createdAt: new Date(now - 3 * HOUR).toISOString() },
   ]
+  const mails: MailAccount[] = [{ id: 'ml-1', email: 'contact.demo@outlook.example', note: 'Boîte commune', createdAt: new Date(now - 2 * DAY).toISOString() }]
+  // Partage de connexion simulé : toujours une IP mobile (Orange, Paris).
+  let lastTether: ProxyTestResult | undefined
+  const phoneResult = () => testResult('mobile', 'Paris', 'FR', randIp(), 40 + Math.floor(Math.random() * 60), false)
 
   // Sessions des 7 derniers jours : 21, 26, 23, 31, 29, 36, 42 (aujourd'hui en dernier).
   const sessions: Session[] = []
@@ -159,7 +164,7 @@ export function createMockApi(): Api {
   })
 
   const leakSteps = (p: Profile, status: 'pending' | 'ok'): LiveLeak['steps'] => [
-    { key: 'ip', label: 'Adresse IP', value: proxyLocation(proxyById(p.proxyId)?.lastTest), status },
+    { key: 'ip', label: 'Adresse IP', value: proxyLocation((tetherSource(p) ?? proxyById(p.proxyId))?.lastTest), status },
     { key: 'timezone', label: 'Fuseau', value: p.timezone, status },
     { key: 'language', label: 'Langue', value: p.locale, status },
     { key: 'webrtc', label: 'WebRTC', value: 'protégé', status },
@@ -174,7 +179,7 @@ export function createMockApi(): Api {
 
   const scoreOf = (p: Profile) =>
     scripted.get(p.id) ??
-    computeScore(p, proxyById(p.proxyId), {
+    computeScore(p, tetherSource(p) ?? proxyById(p.proxyId), {
       seedUnique: profiles.filter((x) => x.fingerprint.seed === p.fingerprint.seed).length === 1,
       proxyShared: false,
       installedMajor: engine.major,
@@ -188,7 +193,7 @@ export function createMockApi(): Api {
   function snapshot(): AppState {
     for (const p of profiles) p.score = scoreOf(p)
     return structuredClone({
-      profiles, proxies: proxies.map(pub), groups, settings, running, parcels, engine,
+      profiles, proxies: proxies.map(pub), groups, settings, running, parcels, mails, engine,
       leaks, dataDir: 'C:\\Users\\demo\\AppData\\Roaming\\Feur AntiDetect', version: '1.0.0',
     })
   }
@@ -215,7 +220,7 @@ export function createMockApi(): Api {
     if (!p) throw new Error('Proxy introuvable')
     return p
   }
-  const realign = (p: Profile) => Object.assign(p, autoSettings(p.targetSite, p.fingerprint.seed, proxyById(p.proxyId)?.lastTest))
+  const realign = (p: Profile) => Object.assign(p, autoSettings(p.targetSite, p.fingerprint.seed, (tetherSource(p) ?? proxyById(p.proxyId))?.lastTest))
 
   // ---------- simulations ----------
 
@@ -336,13 +341,15 @@ export function createMockApi(): Api {
     },
 
     async createProfile(input) {
-      const px = proxyById(input.proxyId)
-      if (input.proxyId && (!px || owner(px.id))) throw new Error('Ce proxy est déjà attribué à un autre profil')
+      const tether = input.network === 'tethering'
+      const px = tether ? undefined : proxyById(input.proxyId)
+      if (!tether && input.proxyId && (!px || owner(px.id))) throw new Error('Ce proxy est déjà attribué à un autre profil')
       const p = makeProfile(input, {
         id: `p-${Date.now().toString(36)}`, now: new Date(), index: profiles.length, seed: uniqueSeed(seeds()),
-        proxyTest: px?.lastTest, engine, screen: { width: 1920, height: 1080 }, workArea: { width: 1920, height: 1040 },
+        proxyTest: tether ? lastTether : px?.lastTest, engine, screen: { width: 1920, height: 1080 }, workArea: { width: 1920, height: 1040 },
         noiseDefault: settings.noiseDefault,
       })
+      if (tether && lastTether) p.tetherTest = lastTether
       profiles.push(p)
       if (input.cookies.generateOnCreate) void generate(p)
       push()
@@ -350,7 +357,8 @@ export function createMockApi(): Api {
     },
     async updateProfile(id, patch) {
       const p = mustProfile(id)
-      if (patch.proxyId) {
+      if (patch.network === 'tethering') p.tetherTest = lastTether ?? p.tetherTest
+      else if (patch.proxyId) {
         const o = owner(patch.proxyId)
         if (o && o.id !== id) throw new Error('Ce proxy est déjà attribué à un autre profil')
       }
@@ -365,7 +373,7 @@ export function createMockApi(): Api {
       if (r >= 0) running.splice(r, 1)
       delete leaks[id]
       delete docs[id]
-      for (const x of parcels) if (x.profileId === id) x.profileId = undefined
+      for (const x of [...parcels, ...mails]) if (x.profileId === id) x.profileId = undefined
       push()
     },
     async regenerateFingerprint(id) {
@@ -378,10 +386,11 @@ export function createMockApi(): Api {
     async launchProfile(id) {
       const p = mustProfile(id)
       if (running.includes(id)) return { launched: true, checks: [] }
-      const px = proxyById(p.proxyId)
-      const t = px?.lastTest
+      const tether = p.network === 'tethering'
+      const px = tether ? undefined : proxyById(p.proxyId)
+      let t = tether ? p.tetherTest : px?.lastTest
       const req = p.targetSite ? resolveSite(p.targetSite)?.country : undefined
-      const checks: LaunchCheck[] = expectedChecks(p, px, engine)
+      const checks: LaunchCheck[] = expectedChecks(p, tetherSource(p) ?? px, engine)
       const fail = (c: LaunchCheck, detail: string, fix?: LaunchCheck['fix']) => {
         Object.assign(c, { status: 'fail', detail, fix })
         emit({ type: 'launch-check', id, check: { ...c } })
@@ -391,10 +400,16 @@ export function createMockApi(): Api {
         c.status = 'running'
         emit({ type: 'launch-check', id, check: { ...c } })
         await sleep(260)
-        if (c.key === 'proxy' && !px) return fail(c, 'Aucun proxy attribué à ce profil.', 'changeProxy')
-        if (c.key === 'proxy' && (!t?.ok || t.health === 'dead')) return fail(c, 'Proxy injoignable.', 'changeProxy')
-        if (c.key === 'site' && req && t?.country !== req) return fail(c, `Le site exige une IP ${COUNTRIES[req].name} (proxy : ${countryName(t?.country) ?? 'inconnu'}).`, 'changeProxy')
-        if (c.key === 'timezone' && t?.timezone && p.timezone !== t.timezone) return fail(c, `Fuseau du proxy : ${t.timezone}.`, 'alignSettings')
+        if (c.key === 'proxy' && tether) {
+          const busy = profiles.find((x) => x.id !== id && x.network === 'tethering' && running.includes(x.id))
+          if (busy) return fail(c, `« ${busy.name} » utilise déjà le partage de connexion : un seul profil à la fois sur la même IP.`)
+          t = p.tetherTest = lastTether = phoneResult()
+          c.value = expectedChecks(p, tetherSource(p), engine).find((x) => x.key === 'proxy')!.value
+        }
+        if (c.key === 'proxy' && !tether && !px) return fail(c, 'Aucun proxy attribué à ce profil.', 'changeProxy')
+        if (c.key === 'proxy' && !tether && (!t?.ok || t.health === 'dead')) return fail(c, 'Proxy injoignable.', 'changeProxy')
+        if (c.key === 'site' && req && t?.country !== req) return fail(c, `Le site exige une IP ${COUNTRIES[req].name} (${tether ? 'téléphone' : 'proxy'} : ${countryName(t?.country) ?? 'inconnu'}).`, 'changeProxy')
+        if (c.key === 'timezone' && t?.timezone && p.timezone !== t.timezone) return fail(c, `Fuseau ${tether ? 'du téléphone' : 'du proxy'} : ${t.timezone}.`, 'alignSettings')
         c.status = 'ok'
         emit({ type: 'launch-check', id, check: { ...c } })
       }
@@ -417,7 +432,7 @@ export function createMockApi(): Api {
     },
     async getScore(id) {
       const p = mustProfile(id)
-      return computeScore(p, proxyById(p.proxyId), { seedUnique: profiles.filter((x) => x.fingerprint.seed === p.fingerprint.seed).length === 1, proxyShared: false, installedMajor: engine.major })
+      return computeScore(p, tetherSource(p) ?? proxyById(p.proxyId), { seedUnique: profiles.filter((x) => x.fingerprint.seed === p.fingerprint.seed).length === 1, proxyShared: false, installedMajor: engine.major })
     },
     async startWarmup(id) {
       void warm(mustProfile(id))
@@ -434,7 +449,10 @@ export function createMockApi(): Api {
           emit({ type: 'open-edit', id })
           return
         case 'testProxy':
-          if (p.proxyId) await api.testProxy(p.proxyId)
+          if (p.network === 'tethering') {
+            p.tetherTest = await api.testConnection()
+            push()
+          } else if (p.proxyId) await api.testProxy(p.proxyId)
           return
         case 'warmup':
           void warm(p)
@@ -593,6 +611,38 @@ export function createMockApi(): Api {
       const i = parcels.findIndex((x) => x.id === id)
       if (i >= 0) parcels.splice(i, 1)
       push()
+    },
+    async testConnection() {
+      lastTether = await simulateTest('tether', phoneResult())
+      return lastTether
+    },
+    async openSheetWindow(id) {
+      mustProfile(id)
+      // Démo : nouvelle fenêtre du navigateur, avec sa propre démo (les modifications n'y sont pas partagées).
+      window.open(`?view=sheet&profile=${encodeURIComponent(id)}`, `sheet-${id}`, 'popup,width=400,height=640')
+    },
+    async addMail(input) {
+      const m = MailInputZ.safeParse(input)
+      if (!m.success) throw new Error(m.error.issues[0]?.message ?? 'Données invalides')
+      const { email, profileId, note } = m.data
+      if (profileId) mustProfile(profileId)
+      const low = email.toLowerCase()
+      if (mails.some((x) => x.email.toLowerCase() === low)) throw new Error('Ce mail est déjà dans la liste')
+      const holder = profiles.find((p) => p.identity?.email?.toLowerCase() === low)
+      if (holder) throw new Error(`Ce mail est déjà dans la fiche de « ${holder.name} »`)
+      mails.push({ id: `ml-${Date.now().toString(36)}`, email, profileId, note: note || undefined, createdAt: nowIso() })
+      push()
+    },
+    async deleteMail(id) {
+      const i = mails.findIndex((x) => x.id === id)
+      if (i >= 0) mails.splice(i, 1)
+      push()
+    },
+    async openMail(id) {
+      const m = mails.find((x) => x.id === id)
+      if (!m) throw new Error('Mail introuvable')
+      if (m.profileId) return api.openInProfile(m.profileId, OUTLOOK_URL)
+      toast('info', `${m.email} : s'ouvre dans une fenêtre de l'application de bureau`)
     },
   }
   return api

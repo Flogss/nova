@@ -81,6 +81,9 @@ export const IdentityZ = z.object({
   phone: z.string().optional(),
 })
 
+/** Connexion d'un profil : un proxy dédié, ou le partage de connexion d'un téléphone (absent = proxy). */
+export const NetworkZ = z.enum(['proxy', 'tethering'])
+
 export const ProfileZ = z.object({
   id: z.string(),
   name: z.string().min(1).max(40),
@@ -90,6 +93,7 @@ export const ProfileZ = z.object({
   targetSite: z.string().optional(),
   presetId: z.string().optional(),
   proxyId: z.string().optional(),
+  network: NetworkZ.optional(),
   country: CountryCodeZ,
   timezone: z.string(),
   locale: z.string(),
@@ -115,6 +119,8 @@ export const ProfileZ = z.object({
   lastActivityAt: z.string().optional(),
   score: z.number().optional(),
   identity: IdentityZ.optional(),
+  /** Dernier test de la connexion du téléphone (profils en partage de connexion). */
+  tetherTest: ProxyTestResultZ.optional(),
 })
 
 export const GroupZ = z.object({ id: z.string(), name: z.string().min(1).max(40), color: CardColorZ, createdAt: z.string() })
@@ -131,6 +137,15 @@ export const ParcelZ = z.object({
   id: z.string(),
   carrier: z.enum(['dhl', 'ups']),
   number: z.string(),
+  profileId: z.string().optional(),
+  note: z.string().optional(),
+  createdAt: z.string(),
+})
+
+/** Boîte mail de l'onglet Mail, reliée ou non à un profil. */
+export const MailAccountZ = z.object({
+  id: z.string(),
+  email: z.string(),
   profileId: z.string().optional(),
   note: z.string().optional(),
   createdAt: z.string(),
@@ -160,6 +175,7 @@ export const DbFileZ = z.object({
   settings: SettingsZ,
   // Ajouté après la v1 : les bases plus anciennes n'ont pas ce champ.
   parcels: z.array(ParcelZ).default([]),
+  mails: z.array(MailAccountZ).default([]),
 })
 
 // ---------- Entrées IPC (frontière de confiance renderer → main) ----------
@@ -171,9 +187,12 @@ export const NewProfileInputZ = z.object({
   name: Name40,
   targetSite: z.string().trim().max(253).optional(),
   proxyId: z.string().optional(),
+  network: NetworkZ.optional(),
   groupId: z.string().optional(),
   cookies: z.object({ target: z.number().int().min(50).max(2000), generateOnCreate: z.boolean() }),
 })
+
+const isEmail = (s: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s)
 
 /** Champ facultatif nettoyé ; vide = effacé. */
 const Opt = (max: number, ok?: (s: string) => boolean, message?: string) =>
@@ -185,7 +204,7 @@ export const IdentityInputZ = z.object({
   birthDate: Opt(10, (s) => /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s)), 'Date de naissance invalide'),
   birthPlace: Opt(120),
   address: Opt(300),
-  email: Opt(254, (s) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s), 'Adresse mail invalide'),
+  email: Opt(254, isEmail, 'Adresse mail invalide'),
   phone: Opt(30, (s) => /^\+?[0-9 ().-]{6,}$/.test(s), 'Numéro de téléphone invalide'),
 })
 
@@ -193,6 +212,7 @@ export const ProfilePatchZ = z.object({
   name: Name40.optional(),
   targetSite: z.string().trim().max(253).nullable().optional(),
   proxyId: z.string().nullable().optional(),
+  network: NetworkZ.optional(),
   groupId: z.string().nullable().optional(),
   timezone: z.string().min(1).optional(),
   locale: z.string().min(2).optional(),
@@ -223,6 +243,12 @@ export const ParcelInputZ = z.object({
 })
 
 /** Nom d'un document de profil : un simple nom de fichier, jamais un chemin. */
+export const MailInputZ = z.object({
+  email: z.string().trim().max(254).refine(isEmail, 'Adresse mail invalide'),
+  profileId: z.string().optional(),
+  note: z.string().trim().max(120).optional(),
+})
+
 export const DocNameZ = z.string().min(1).max(255).refine((n) => !/[\\/]/.test(n) && !n.startsWith('.'), 'Nom de document invalide')
 
 export const ProxyDefaultsZ = z.object({ protocol: ProxyProtocolZ, type: ProxyTypeZ, mode: ProxyModeZ })
@@ -251,7 +277,7 @@ export const ManifestZ = z.object({
   app: z.string(),
   profile: ProfileZ.pick({
     name: true, color: true, targetSite: true, presetId: true, country: true, timezone: true, locale: true,
-    languages: true, geolocation: true, auto: true, fingerprint: true, visitedDomains: true, createdAt: true, identity: true,
+    languages: true, geolocation: true, auto: true, fingerprint: true, visitedDomains: true, createdAt: true, identity: true, network: true,
   }).extend({
     cookies: z.object({ target: z.number().int(), count: z.number().int() }),
     warmup: z.object({ sessions: z.number().int(), lastAt: z.string().optional() }),

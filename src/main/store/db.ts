@@ -6,7 +6,7 @@ import { DEFAULT_SETTINGS } from '../../shared/constants'
 
 const KEEP_SESSIONS_MS = 120 * 86_400_000
 
-export const emptyDb = (): DbFile => ({ version: 1, profiles: [], proxies: [], groups: [], sessions: [], settings: structuredClone(DEFAULT_SETTINGS), parcels: [] })
+export const emptyDb = (): DbFile => ({ version: 1, profiles: [], proxies: [], groups: [], sessions: [], settings: structuredClone(DEFAULT_SETTINGS), parcels: [], mails: [] })
 
 /**
  * Charge db.json et le valide. Fichier illisible → renommé en db.corrupt-<horodatage>.json, base vide.

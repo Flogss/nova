@@ -1,12 +1,15 @@
 import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { checkDnsbl } from '../../src/main/proxy/dnsbl'
-import { upstreamUrl } from '../../src/main/proxy/relay'
+import { networkSignature, onIphoneHotspot } from '../../src/main/proxy/network'
+import { openRelay, upstreamUrl } from '../../src/main/proxy/relay'
 import { detectType } from '../../src/main/proxy/tester'
 import { lookupFraudScore, lookupIp } from '../../src/main/proxy/ipintel'
-import { MockAgent } from 'undici'
+import { MockAgent, ProxyAgent, fetch } from 'undici'
 import { emptyDb, loadDb, saveDbSync } from '../../src/main/store/db'
 import { writePrefs } from '../../src/main/engine/prefs'
 import { cmpVersion } from '../../src/main/engine/chrome'
@@ -76,13 +79,13 @@ describe('db', () => {
     expect(corrupt).toBeUndefined()
     expect(db.settings).toEqual(old.settings)
   })
-  it('base d’avant les colis et les fiches : chargée, liste de colis vide', () => {
+  it('base d’avant les colis, les fiches et les mails : chargée, listes vides', () => {
     const file = join(tmp(), 'db.json')
-    const { parcels: _, ...old } = emptyDb()
+    const { parcels: _, mails: __, ...old } = emptyDb()
     writeFileSync(file, JSON.stringify(old))
     const { db, corrupt } = loadDb(file, 42)
     expect(corrupt).toBeUndefined()
-    expect(db.parcels).toEqual([])
+    expect([db.parcels, db.mails]).toEqual([[], []])
   })
 })
 
@@ -132,6 +135,48 @@ describe('proxy', () => {
       .reply(200, { success: false, message: 'Invalid or unauthorized key.' })
     expect(await lookupFraudScore(agent, 'cle', '203.0.113.7', AbortSignal.timeout(2000))).toBe(88)
     await expect(lookupFraudScore(agent, 'mauvaise', '203.0.113.7', AbortSignal.timeout(2000))).rejects.toThrow('Invalid or unauthorized key.')
+  })
+  it('partage de connexion : signature du réseau et détection du partage iPhone', () => {
+    const ifaces = {
+      lo0: [{ address: '127.0.0.1', family: 'IPv4', internal: true }],
+      en0: [{ address: '172.20.10.3', family: 'IPv4', internal: false }, { address: 'fe80::1', family: 'IPv6', internal: false }],
+      bridge100: [{ address: '192.168.2.1', family: 'IPv4', internal: false }],
+      awdl0: [{ address: 'fe80::2', family: 'IPv6', internal: false }],
+    }
+    expect(networkSignature(ifaces as never)).toBe('172.20.10.3')
+    // Un VPN change l'IP de sortie : il fait partie de la signature.
+    expect(networkSignature({ ...ifaces, utun4: [{ address: '10.8.0.2', family: 'IPv4', internal: false }] } as never)).toBe('10.8.0.2,172.20.10.3')
+    expect(onIphoneHotspot('172.20.10.3')).toBe(true)
+    expect(onIphoneHotspot('172.20.10.1')).toBe(false) // adresse du téléphone lui-même
+    expect(onIphoneHotspot('172.20.10.3,192.168.1.20')).toBe(false) // un autre réseau pourrait porter la sortie
+    expect(onIphoneHotspot('')).toBe(false)
+  })
+  it('relais sans proxy : direct tant que la garde l’autorise, bloqué ensuite', async () => {
+    const server = createServer((_req, res) => res.end('ok'))
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`
+    let allowed = true
+    const relay = await openRelay(null, () => allowed)
+    // Un agent par requête : chacune ouvre son propre tunnel, donc repasse par la garde.
+    const get = async () => {
+      const agent = new ProxyAgent(relay.url)
+      try {
+        const r = await fetch(url, { dispatcher: agent })
+        return `${r.status} ${await r.text()}`
+      } catch (e) {
+        return String((e as Error & { cause?: Error }).cause?.message ?? e)
+      } finally {
+        await agent.close()
+      }
+    }
+    try {
+      expect(await get()).toBe('200 ok')
+      allowed = false
+      expect(await get()).toMatch(/503/)
+    } finally {
+      await relay.close()
+      server.close()
+    }
   })
   it('comparaison de versions Chrome', () => {
     expect(['131.0.6778.86', '131.0.6778.108', '99.0.1.1'].sort(cmpVersion)).toEqual(['99.0.1.1', '131.0.6778.86', '131.0.6778.108'])
