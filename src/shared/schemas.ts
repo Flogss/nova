@@ -192,7 +192,7 @@ export const NewProfileInputZ = z.object({
   cookies: z.object({ target: z.number().int().min(50).max(2000), generateOnCreate: z.boolean() }),
 })
 
-const isEmail = (s: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s)
+export const isEmail = (s: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s)
 
 /** Champ facultatif nettoyé ; vide = effacé. */
 const Opt = (max: number, ok?: (s: string) => boolean, message?: string) =>
@@ -244,7 +244,9 @@ export const ParcelInputZ = z.object({
 
 /** Nom d'un document de profil : un simple nom de fichier, jamais un chemin. */
 export const MailInputZ = z.object({
-  email: z.string().trim().max(254).refine(isEmail, 'Adresse mail invalide'),
+  /** Une ou plusieurs adresses (lignes ou virgules) ; un nom sans « @ » prend `domain`. */
+  emails: z.string().trim().min(1).max(20_000),
+  domain: z.string().trim().toLowerCase().regex(/^@?([a-z0-9-]+\.)+[a-z]{2,}$/, 'Domaine invalide').transform((d) => d.replace('@', '')).optional(),
   profileId: z.string().optional(),
   note: z.string().trim().max(120).optional(),
 })

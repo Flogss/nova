@@ -1,6 +1,7 @@
-import type { CardColor, ProxyMode, ProxyTestResult, ProxyType } from './types'
-import { CARD_COLORS } from './constants'
+import type { CardColor, MailInput, Profile, ProxyMode, ProxyTestResult, ProxyType } from './types'
+import { CARD_COLORS, GMAIL_URL, OUTLOOK_URL } from './constants'
 import { countryName } from './countries'
+import { isEmail } from './schemas'
 
 /** « Amazon FR 01 » → « AF », « perso » → « PE ». */
 export function initialsOf(name: string): string {
@@ -60,6 +61,28 @@ export function parseTrackingNumbers(text: string): string[] {
     .flatMap((line) => (UPS.test(clean(line)) ? [clean(line)] : line.split(/\s+/).map(clean)))
     .filter((t) => t.length >= 8 && t.length <= 35 && /\d/.test(t))
   return [...new Set(out)]
+}
+
+const MAIL_NAME = /^[a-z0-9]+(?:[._+-][a-z0-9]+)*$/i
+
+/** Webmail d'un fournisseur grand public ; undefined pour un domaine à soi. */
+export function webmailOf(domain: string) {
+  if (/^(gmail|googlemail)\.com$/i.test(domain)) return GMAIL_URL
+  if (/^(outlook|hotmail|live|msn)\./i.test(domain)) return OUTLOOK_URL
+  return undefined
+}
+
+/** Adresses à ajouter depuis une liste collée : complétées par le domaine, sans celles déjà connues. Une entrée invalide refuse toute la liste. */
+export function newMails(input: MailInput, mails: { email: string }[], profiles: Pick<Profile, 'identity'>[]): string[] {
+  const items = input.emails.split(/[\n,;]+/).map((x) => x.trim()).filter(Boolean)
+  if (!input.domain && items.some((x) => MAIL_NAME.test(x))) throw new Error('Indiquez le domaine à ajouter aux noms sans « @ »')
+  const all = items.map((x) => (MAIL_NAME.test(x) ? `${x.toLowerCase()}@${input.domain}` : x))
+  const bad = all.filter((x) => !isEmail(x) || x.length > 254)
+  if (bad.length) throw new Error(`Adresse invalide : ${bad.slice(0, 3).join(', ').slice(0, 120)}`)
+  const seen = new Set([...mails.map((m) => m.email), ...profiles.map((p) => p.identity?.email ?? '')].map((x) => x.toLowerCase()))
+  const fresh = all.filter((x) => !seen.has(x.toLowerCase()) && seen.add(x.toLowerCase()))
+  if (!fresh.length) throw new Error("Rien à ajouter : déjà dans la liste ou dans la fiche d'un profil")
+  return fresh
 }
 
 export const trackingUrl = (p: { carrier: Carrier; number: string }) =>

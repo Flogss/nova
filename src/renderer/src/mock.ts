@@ -4,9 +4,9 @@ import type {
   Api, AppEvent, AppState, CardColor, CountryCode, EngineInfo, Group, Identity, LaunchCheck, LiveLeak, MailAccount, Parcel, Profile, ProfileDocument,
   Proxy, ProxyInput, ProxyMode, ProxyTestResult, ProxyTestStep, ProxyType, PublicProxy, Session, Settings,
 } from '../../shared/types'
-import { DEFAULT_SETTINGS, DNSBL_ZONES, OUTLOOK_URL } from '../../shared/constants'
+import { DEFAULT_SETTINGS, DNSBL_ZONES } from '../../shared/constants'
 import { COUNTRIES, countryName } from '../../shared/countries'
-import { PROXY_TYPE_TILE, colorForIndex, detectCarrier, initialsOf, parseTrackingNumbers, proxyLocation } from '../../shared/derive'
+import { PROXY_TYPE_TILE, colorForIndex, detectCarrier, initialsOf, newMails, parseTrackingNumbers, proxyLocation, webmailOf } from '../../shared/derive'
 import { fmtMs } from '../../shared/format'
 import { resolveSite } from '../../shared/presets'
 import { applyProfilePatch, autoSettings, expectedChecks, makeProfile, pickWindow, tetherSource } from '../../shared/profile'
@@ -621,17 +621,15 @@ export function createMockApi(): Api {
       // Démo : nouvelle fenêtre du navigateur, avec sa propre démo (les modifications n'y sont pas partagées).
       window.open(`?view=sheet&profile=${encodeURIComponent(id)}`, `sheet-${id}`, 'popup,width=400,height=640')
     },
-    async addMail(input) {
-      const m = MailInputZ.safeParse(input)
-      if (!m.success) throw new Error(m.error.issues[0]?.message ?? 'Données invalides')
-      const { email, profileId, note } = m.data
+    async addMails(input) {
+      const r = MailInputZ.safeParse(input)
+      if (!r.success) throw new Error(r.error.issues[0]?.message ?? 'Données invalides')
+      const { profileId, note } = r.data
       if (profileId) mustProfile(profileId)
-      const low = email.toLowerCase()
-      if (mails.some((x) => x.email.toLowerCase() === low)) throw new Error('Ce mail est déjà dans la liste')
-      const holder = profiles.find((p) => p.identity?.email?.toLowerCase() === low)
-      if (holder) throw new Error(`Ce mail est déjà dans la fiche de « ${holder.name} »`)
-      mails.push({ id: `ml-${Date.now().toString(36)}`, email, profileId, note: note || undefined, createdAt: nowIso() })
+      const emails = newMails(r.data, mails, profiles)
+      for (const email of emails) mails.push({ id: `ml-${email}`, email, profileId, note: note || undefined, createdAt: nowIso() })
       push()
+      return emails.length
     },
     async deleteMail(id) {
       const i = mails.findIndex((x) => x.id === id)
@@ -640,9 +638,12 @@ export function createMockApi(): Api {
     },
     async openMail(id) {
       const m = mails.find((x) => x.id === id)
-      if (!m) throw new Error('Mail introuvable')
-      if (m.profileId) return api.openInProfile(m.profileId, OUTLOOK_URL)
-      toast('info', `${m.email} : s'ouvre dans une fenêtre de l'application de bureau`)
+      const p = profiles.find((x) => x.id === (m ? m.profileId : id))
+      const email = m?.email ?? p?.identity?.email
+      if (!email) throw new Error('Mail introuvable')
+      const url = webmailOf(email.split('@')[1])
+      if (p && url) return api.openInProfile(p.id, url)
+      toast('info', `${email} : s'ouvre dans une fenêtre de l'application de bureau`)
     },
   }
   return api

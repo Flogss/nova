@@ -1,3 +1,4 @@
+import { resolveMx } from 'node:dns/promises'
 import { app, BrowserWindow, dialog, Menu, screen, session, shell, type IpcMainInvokeEvent } from 'electron'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -111,6 +112,7 @@ const host: Host = {
     mails.set(id, w)
     void w.loadURL(url)
   },
+  resolveMx: async (d) => (await resolveMx(d)).map((r) => r.exchange),
   openPath: (p) => void shell.openPath(p),
   openUrl: (u) => void shell.openExternal(u),
   popupMenu(items) {

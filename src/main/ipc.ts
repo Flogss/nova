@@ -53,7 +53,7 @@ export const ARGS = {
   deleteParcel: z.tuple([id]),
   testConnection: z.tuple([]),
   openSheetWindow: z.tuple([id]),
-  addMail: z.tuple([S.MailInputZ]),
+  addMails: z.tuple([S.MailInputZ]),
   deleteMail: z.tuple([id]),
   openMail: z.tuple([id]),
 } satisfies { [K in ApiMethod]: z.ZodType<Parameters<Api[K]>> }

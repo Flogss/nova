@@ -23,4 +23,6 @@ export const DNSBL_ZONES = ['zen.spamhaus.org', 'bl.spamcop.net', 'dnsbl.dronebl
 /** Score de fraude IPQualityScore à partir duquel l'IP est jugée suspecte (seuil recommandé par IPQS). */
 export const FRAUD_RISKY = 75
 export const OUTLOOK_URL = 'https://outlook.live.com/mail/0/'
+export const GMAIL_URL = 'https://mail.google.com/mail/'
+export const IONOS_URL = 'https://mail.ionos.fr/'
 export const PROXY_TEST_TTL_MS = 10 * 60 * 1000

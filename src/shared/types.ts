@@ -162,8 +162,9 @@ export interface Api {
   testConnection(): Promise<ProxyTestResult>
   /** Fiche du profil dans une fenêtre à part, toujours au premier plan. */
   openSheetWindow(id: string): Promise<void>
-  addMail(input: MailInput): Promise<void>
+  /** Ajoute une ou plusieurs adresses ; renvoie le nombre d'ajouts. */
+  addMails(input: MailInput): Promise<number>
   deleteMail(id: string): Promise<void>
-  /** Dans le profil relié, sinon dans une fenêtre de l'application avec sa propre session. */
+  /** `id` : mail de la liste, ou profil (mail de sa fiche). Domaine IONOS : fenêtre commune au domaine ; sinon profil relié, ou fenêtre à part. */
   openMail(id: string): Promise<void>
 }

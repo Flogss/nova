@@ -1,18 +1,22 @@
 import { useState } from 'react'
-import { ExternalLink, IdCard, Mail, Plus, Trash2 } from 'lucide-react'
+import { Copy, ExternalLink, IdCard, Mail, Plus, Trash2 } from 'lucide-react'
 import type { AppState, Profile } from '../../../shared/types'
-import { OUTLOOK_URL } from '../../../shared/constants'
-import { api, run } from '../api'
-import { Button, Field, IconButton, PageHeader, gradient, inputCls } from '../ui'
+import { webmailOf } from '../../../shared/derive'
+import { plural } from '../../../shared/format'
+import { api, run, toast } from '../api'
+import { Button, Field, IconButton, PageHeader, cx, gradient, inputCls } from '../ui'
 
 interface Row { key: string; email: string; profile?: Profile; note?: string; mailId?: string }
 
 /**
- * Boîtes Outlook : celles des fiches de profil, et celles ajoutées ici (profil facultatif).
+ * Boîtes mail : celles des fiches de profil, et celles ajoutées ici (profil facultatif).
  * Avec un profil : Chrome du profil (proxy et empreinte). Sans profil : fenêtre de l'app, session à part, connexion de l'ordinateur.
+ * Domaine à soi chez IONOS : une fenêtre commune à toutes ses adresses.
  */
 export function MailView({ state, onOpenSheet }: { state: AppState; onOpenSheet: (id: string) => void }) {
-  const [email, setEmail] = useState('')
+  const [emails, setEmails] = useState('')
+  // Le dernier domaine à soi utilisé est reproposé.
+  const [domain, setDomain] = useState(() => state.mails.map((m) => m.email.split('@')[1]).findLast((d) => !webmailOf(d)) ?? '')
   const [profileId, setProfileId] = useState('')
   const [note, setNote] = useState('')
   const [adding, setAdding] = useState(false)
@@ -24,18 +28,19 @@ export function MailView({ state, onOpenSheet }: { state: AppState; onOpenSheet:
   ].sort((a, b) => a.email.localeCompare(b.email))
 
   async function add() {
-    if (!email.trim() || adding) return
+    if (!emails.trim() || adding) return
     setAdding(true)
-    const ok = await run(api.addMail({ email, profileId: profileId || undefined, note: note || undefined }).then(() => true), 'Mail ajouté')
+    const n = await run(api.addMails({ emails, domain: domain.trim() || undefined, profileId: profileId || undefined, note: note || undefined }))
     setAdding(false)
-    if (ok) {
-      setEmail('')
+    if (n) {
+      toast('success', plural(n, 'adresse ajoutée', 'adresses ajoutées'))
+      setEmails('')
       setNote('')
     }
   }
   async function open(r: Row) {
     setBusy((b) => ({ ...b, [r.key]: true }))
-    await run(r.mailId ? api.openMail(r.mailId) : api.openInProfile(r.profile!.id, OUTLOOK_URL))
+    await run(api.openMail(r.mailId ?? r.profile!.id))
     setBusy((b) => ({ ...b, [r.key]: false }))
   }
 
@@ -43,8 +48,9 @@ export function MailView({ state, onOpenSheet }: { state: AppState; onOpenSheet:
     <>
       <PageHeader eyebrow="Espace de travail" title="Mail" />
       <p className="text-[13px] text-t2 -mt-2 mb-4">
-        Reliée à un profil, une boîte Outlook s'ouvre dans le Chrome de ce profil (proxy et empreinte). Sans profil, elle s'ouvre dans une fenêtre de l'app avec
-        sa propre session et la connexion de l'ordinateur. Connectez-vous une fois : la session est gardée.
+        Reliée à un profil, une boîte Outlook ou Gmail s'ouvre dans le Chrome de ce profil ; sans profil, dans une fenêtre de l'app avec la connexion de
+        l'ordinateur. Les adresses d'un domaine IONOS s'ouvrent toutes dans une même fenêtre, sans proxy même avec un profil : connectez-y la boîte <code>*@votre-domaine</code> (attrape-tout),
+        qui reçoit les mails de toutes les adresses.
       </p>
 
       <form
@@ -53,37 +59,42 @@ export function MailView({ state, onOpenSheet }: { state: AppState; onOpenSheet:
           e.preventDefault()
           void add()
         }}
-        className="rounded-[14px] bg-card border border-white/7 card-shadow p-4 mb-4 flex items-end gap-3"
+        className="rounded-[14px] bg-card border border-white/7 card-shadow p-4 mb-4 flex gap-4"
       >
-        <Field label="Adresse mail" htmlFor="ml-email" className="flex-[1.4] min-w-0">
-          <input
-            id="ml-email"
-            type="email"
-            className={inputCls}
-            maxLength={254}
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            placeholder="nom@outlook.fr"
+        <Field label="Noms ou adresses" htmlFor="ml-emails" className="flex-1 min-w-0">
+          <textarea
+            id="ml-emails"
+            rows={5}
+            maxLength={20_000}
+            className={cx(inputCls, 'h-auto py-2 resize-none')}
+            value={emails}
+            onChange={(e) => setEmails(e.target.value)}
+            placeholder={'arthur.dupont, carotte22\nnom@outlook.fr'}
             autoComplete="off"
             spellCheck={false}
           />
         </Field>
-        <Field label="Profil (facultatif)" htmlFor="ml-profile" className="flex-1 min-w-0">
-          <select id="ml-profile" className={inputCls} value={profileId} onChange={(e) => setProfileId(e.target.value)}>
-            <option value="">Aucun</option>
-            {state.profiles.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <Field label="Note (facultative)" htmlFor="ml-note" className="flex-1 min-w-0">
-          <input id="ml-note" className={inputCls} maxLength={120} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Usage, boutique…" />
-        </Field>
-        <Button type="submit" variant="brand" size="lg" icon={Plus} loading={adding} disabled={!email.trim()}>
-          Ajouter
-        </Button>
+        <div className="flex-1 min-w-0 grid grid-cols-2 gap-3 content-between">
+          <Field label="Domaine des noms sans @" htmlFor="ml-domain">
+            <input id="ml-domain" className={inputCls} maxLength={253} value={domain} onChange={(e) => setDomain(e.target.value)} placeholder="mondomaine.fr" autoComplete="off" spellCheck={false} />
+          </Field>
+          <Field label="Profil (facultatif)" htmlFor="ml-profile">
+            <select id="ml-profile" className={inputCls} value={profileId} onChange={(e) => setProfileId(e.target.value)}>
+              <option value="">Aucun</option>
+              {state.profiles.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Note (facultative)" htmlFor="ml-note">
+            <input id="ml-note" className={inputCls} maxLength={120} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Usage, boutique…" />
+          </Field>
+          <Button type="submit" variant="brand" size="lg" icon={Plus} loading={adding} disabled={!emails.trim()} className="self-end">
+            Ajouter
+          </Button>
+        </div>
       </form>
 
       {rows.length === 0 ? (
@@ -115,10 +126,11 @@ export function MailView({ state, onOpenSheet }: { state: AppState; onOpenSheet:
                   {r.note && ` · ${r.note}`}
                 </div>
               </div>
+              <IconButton icon={Copy} label={`Copier ${r.email}`} onClick={() => void run(navigator.clipboard.writeText(r.email).then(() => true), 'Adresse copiée')} />
               {r.profile && <IconButton icon={IdCard} label="Fiche et documents" onClick={() => onOpenSheet(r.profile!.id)} />}
               {r.mailId && <IconButton icon={Trash2} label={`Retirer ${r.email} de la liste`} onClick={() => void run(api.deleteMail(r.mailId!), 'Mail retiré de la liste')} />}
               <Button size="sm" icon={ExternalLink} loading={!!busy[r.key]} onClick={() => void open(r)}>
-                Ouvrir Outlook
+                Ouvrir
               </Button>
             </div>
           ))}

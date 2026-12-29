@@ -8,9 +8,9 @@ import type {
   ProfileDocument, PublicProxy, Session, Size,
 } from '../shared/types'
 import { APP_NAME, FILE_EXT } from '../shared/brand'
-import { OUTLOOK_URL, PROXY_TEST_TTL_MS } from '../shared/constants'
+import { IONOS_URL, OUTLOOK_URL, PROXY_TEST_TTL_MS } from '../shared/constants'
 import { countryFromLocale, countryName, ipPhrase } from '../shared/countries'
-import { colorForIndex, detectCarrier, initialsOf, parseTrackingNumbers } from '../shared/derive'
+import { colorForIndex, detectCarrier, initialsOf, newMails, parseTrackingNumbers, webmailOf } from '../shared/derive'
 import { resolveSite } from '../shared/presets'
 import { applyProfilePatch, autoSettings, expectedChecks, makeProfile, tetherSource } from '../shared/profile'
 import { parseProxyList } from '../shared/proxyparse'
@@ -54,7 +54,9 @@ export interface Host {
   /** Fiche d'un profil dans sa propre fenêtre, gardée au premier plan. */
   openSheetWindow(profileId: string, title: string): void
   /** Boîte mail sans profil : fenêtre de l'app avec sa propre session, sur la connexion de l'ordinateur. */
-  openMailWindow(mailId: string, title: string, url: string): void
+  openMailWindow(key: string, title: string, url: string): void
+  /** Serveurs mail d'un domaine. */
+  resolveMx(domain: string): Promise<string[]>
   openPath(path: string): void
   openUrl(url: string): void
   popupMenu(items: MenuItem[]): void
@@ -902,14 +904,12 @@ export function createCore(host: Host): Core {
     async openSheetWindow(id) {
       host.openSheetWindow(id, profile(id).name)
     },
-    async addMail(input) {
+    async addMails(input) {
       if (input.profileId) profile(input.profileId)
-      const email = input.email.toLowerCase()
-      if (db.mails.some((m) => m.email.toLowerCase() === email)) throw new Error('Ce mail est déjà dans la liste')
-      const holder = db.profiles.find((p) => p.identity?.email?.toLowerCase() === email)
-      if (holder) throw new Error(`Ce mail est déjà dans la fiche de « ${holder.name} »`)
-      db.mails.push({ id: randomUUID(), email: input.email, profileId: input.profileId, note: input.note || undefined, createdAt: nowIso() })
+      const emails = newMails(input, db.mails, db.profiles)
+      for (const email of emails) db.mails.push({ id: randomUUID(), email, profileId: input.profileId, note: input.note || undefined, createdAt: nowIso() })
       push()
+      return emails.length
     },
     async deleteMail(id) {
       db.mails = db.mails.filter((m) => m.id !== id)
@@ -917,9 +917,22 @@ export function createCore(host: Host): Core {
     },
     async openMail(id) {
       const m = db.mails.find((x) => x.id === id)
-      if (!m) throw new Error('Mail introuvable')
-      if (m.profileId) return api.openInProfile(m.profileId, OUTLOOK_URL)
-      host.openMailWindow(m.id, m.email, OUTLOOK_URL)
+      const p = db.profiles.find((x) => x.id === (m ? m.profileId : id))
+      const email = m?.email ?? p?.identity?.email
+      if (!email) throw new Error('Mail introuvable')
+      const domain = email.split('@')[1].toLowerCase()
+      let url = webmailOf(domain)
+      if (!url) {
+        const mx = await host.resolveMx(domain).catch(() => {
+          throw new Error(`Aucun serveur mail trouvé pour « ${domain} » (domaine ou connexion à vérifier)`)
+        })
+        // Adresse « attrape-tout » : une seule boîte pour tout le domaine, donc une seule fenêtre et une seule connexion.
+        if (mx.some((x) => /\.ionos\.[a-z.]+$/i.test(x))) return host.openMailWindow(domain, domain, IONOS_URL)
+        // shortcut: tout autre hébergeur ouvre Outlook, à compléter si un domaine passe ailleurs.
+        url = OUTLOOK_URL
+      }
+      if (p) return api.openInProfile(p.id, url)
+      host.openMailWindow(m!.id, email, url)
     },
 
     async shutdown() {

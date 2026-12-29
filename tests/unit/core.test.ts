@@ -21,6 +21,7 @@ function fakeHost(dataDir: string) {
     openPath: () => {}, openUrl: () => {}, popupMenu: () => {},
     openFiles: async () => picked.splice(0), trashItem: async (p) => { trashed.push(p) },
     openSheetWindow: (id) => { opened.push(`sheet:${id}`) }, openMailWindow: (id, _title, url) => { opened.push(`mail:${id}:${url}`) },
+    resolveMx: async (d) => { if (d === 'maboite.example') return ['mx00.ionos.fr']; throw new Error('ENOTFOUND') },
   }
   return { host, events, picked, trashed, opened }
 }
@@ -43,11 +44,11 @@ describe('cœur', () => {
 
       await core.openSheetWindow(t.id)
       await expect(core.openSheetWindow('inconnu')).rejects.toThrow('Profil introuvable')
-      await core.addMail({ email: 'boite@outlook.example' })
-      await core.addMail({ email: 'pro@outlook.example', profileId: t.id, note: 'Pro' })
-      await expect(core.addMail({ email: 'BOITE@outlook.example' })).rejects.toThrow('déjà dans la liste')
+      await core.addMails({ emails: 'boite@outlook.example' })
+      await core.addMails({ emails: 'pro@outlook.example', profileId: t.id, note: 'Pro' })
+      await expect(core.addMails({ emails: 'BOITE@outlook.example' })).rejects.toThrow('déjà dans la liste')
       await core.updateProfile(a.id, { identity: { email: 'fiche@outlook.example' } })
-      await expect(core.addMail({ email: 'fiche@outlook.example' })).rejects.toThrow('fiche de « Proxy »')
+      await expect(core.addMails({ emails: 'fiche@outlook.example' })).rejects.toThrow('Rien à ajouter')
       const free = (await core.getState()).mails.find((m) => !m.profileId)!
       await core.openMail(free.id)
       expect(opened).toEqual([`sheet:${t.id}`, `mail:${free.id}:https://outlook.live.com/mail/0/`])
@@ -55,6 +56,16 @@ describe('cœur', () => {
       expect((await core.getState()).mails.map((m) => [m.email, m.profileId])).toEqual([['boite@outlook.example', undefined], ['pro@outlook.example', undefined]])
       await core.deleteMail(free.id)
       expect((await core.getState()).mails.map((m) => m.email)).toEqual(['pro@outlook.example'])
+
+      // Domaine à soi chez IONOS : une seule fenêtre pour toutes ses adresses, profil relié ou non.
+      opened.length = 0
+      expect(await core.addMails({ emails: 'arthur.dupont, carotte22', domain: 'maboite.example' })).toBe(2)
+      await core.updateProfile(a.id, { identity: { email: 'x@maboite.example' } })
+      const own = (await core.getState()).mails.filter((m) => m.email.endsWith('@maboite.example'))
+      for (const id of [...own.map((m) => m.id), a.id]) await core.openMail(id)
+      expect(opened).toEqual(Array(3).fill('mail:maboite.example:https://mail.ionos.fr/'))
+      await core.addMails({ emails: 'a@inconnu.example' })
+      await expect(core.openMail((await core.getState()).mails.at(-1)!.id)).rejects.toThrow('Aucun serveur mail')
     } finally {
       await core.shutdown()
     }

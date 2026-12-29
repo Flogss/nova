@@ -1207,8 +1207,10 @@ Tout est vert → lancement (§8.5), puis contrôles après lancement (§8.7) et
 - Suppression d'un profil : son dossier part dans la corbeille (`shell.trashItem`).
 
 ### 21.2 Onglet Mail
-- Liste : les mails des fiches, plus les boîtes ajoutées dans l'onglet (`db.mails` : `MailAccount { id, email, profileId?, note?, createdAt }`, validé par `MailInputZ`). Tri par adresse. Une adresse déjà ajoutée (casse ignorée) ou présente dans une fiche est refusée (« Ce mail est déjà dans la fiche de « X » »).
-- « Ouvrir Outlook » (`OUTLOOK_URL`) : avec un profil, `openInProfile(id, OUTLOOK_URL)` lance le profil si besoin (contrôles §13), attend les contrôles anti-fuite et n'ouvre l'onglet que s'ils passent ; refusé si un robot ou un transfert utilise le profil.
+- Liste : les mails des fiches, plus les boîtes ajoutées dans l'onglet (`db.mails` : `MailAccount { id, email, profileId?, note?, createdAt }`, validé par `MailInputZ`). Tri par adresse. Une adresse déjà ajoutée (casse ignorée) ou présente dans une fiche est écartée.
+- Ajout en liste (`addMails`, `newMails`) : noms ou adresses séparés par des lignes ou des virgules ; un nom sans « @ » prend le domaine indiqué ; une entrée invalide refuse toute la liste. Rien n'est créé chez un fournisseur.
+- Domaine à soi : `openMail` lit les serveurs MX ; chez IONOS, il ouvre `mail.ionos.fr` dans une fenêtre et une session communes au domaine (`persist:mail-<domaine>`), pour la boîte attrape-tout. Gmail ouvre Gmail ; le reste ouvre Outlook.
+- « Ouvrir » : avec un profil, `openInProfile(id, url)` lance le profil si besoin (contrôles §13), attend les contrôles anti-fuite et n'ouvre l'onglet que s'ils passent ; refusé si un robot ou un transfert utilise le profil.
 - Sans profil : `openMailWindow` ouvre une fenêtre de l'app avec la session persistante `persist:mail-<id>` (une par boîte), sans preload (pas d'accès à l'API), permissions refusées, UA de Chrome ordinaire (ni « Electron » ni nom d'app), pages et fenêtres https uniquement. Elle passe par la connexion de l'ordinateur, sans proxy.
 - Suppression d'un profil : ses boîtes restent, déliées. La connexion au compte se fait à la main, une fois. Pas de lecture des mails par l'application.
 

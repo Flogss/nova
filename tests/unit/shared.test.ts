@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { computeScore, scoreLevel, type ScoreProxy } from '../../src/shared/score'
 import { resolveSite, normalizeDomain } from '../../src/shared/presets'
 import { parseProxyLine, parseProxyList } from '../../src/shared/proxyparse'
-import { ageOn, colorForIndex, detectCarrier, initialsOf, parseTrackingNumbers, proxyLabel, proxyMeta, proxyLocation, trackingUrl } from '../../src/shared/derive'
-import { IdentityInputZ } from '../../src/shared/schemas'
+import { ageOn, colorForIndex, detectCarrier, initialsOf, newMails, parseTrackingNumbers, proxyLabel, proxyMeta, proxyLocation, trackingUrl } from '../../src/shared/derive'
+import { IdentityInputZ, MailInputZ } from '../../src/shared/schemas'
 import { computeDashboard } from '../../src/shared/stats'
 import { applyProfilePatch, autoSettings, expectedChecks, makeProfile, pickWindow, tetherSource } from '../../src/shared/profile'
 import { countryName, languagesFor } from '../../src/shared/countries'
@@ -223,5 +223,19 @@ describe('tableau de bord', () => {
     expect(d.days[6]?.today).toBe(true)
     expect(d.kpis).toEqual({ profiles: 2, running: 1, avgScore: 85, cookies: 420 })
     expect(d.recent.find((r) => r.id === 'p2')?.status).toBe('Lancé')
+  })
+})
+
+describe('liste de mails', () => {
+  it('complète les noms, écarte les doublons, refuse les entrées invalides', () => {
+    const known = [{ email: 'deja@x.example' }]
+    const fiche = [{ identity: { email: 'Fiche@x.example' } }]
+    const add = (emails: string, domain?: string) => newMails({ emails, domain }, known, fiche)
+    expect(add('Arthur.Dupont, carotte22\n\ncarotte22;autre@y.example, deja, fiche', 'x.example')).toEqual(['arthur.dupont@x.example', 'carotte22@x.example', 'autre@y.example'])
+    expect(() => add('carotte22')).toThrow('Indiquez le domaine')
+    expect(() => add('ok, arthur dupont, élo', 'x.example')).toThrow('Adresse invalide : arthur dupont, élo')
+    expect(() => add('deja', 'x.example')).toThrow('Rien à ajouter')
+    expect(MailInputZ.parse({ emails: 'a', domain: ' @X.Example ' }).domain).toBe('x.example')
+    expect(MailInputZ.safeParse({ emails: 'a', domain: 'x' }).success).toBe(false)
   })
 })
