@@ -157,6 +157,8 @@ export const MailboxZ = z.object({
   passwordEnc: z.string(),
   /** Enregistre tout seul les PDF des nouveaux mails. */
   autoPdf: z.boolean(),
+  /** Mot de passe créé par l'app, boîte pas encore créée ou vérifiée chez IONOS. */
+  pending: z.boolean().optional(),
   cursor: z.object({ uidValidity: z.string(), lastUid: z.number() }).optional(),
 })
 
@@ -173,6 +175,8 @@ export const SettingsZ = z.object({
   }),
   ipIntel: z.object({ provider: z.enum(['ip-api', 'ipapi.is']), apiKey: z.string().optional(), fraudKey: z.string().optional() }),
   latencyWarnMs: z.number().int().min(50).max(5000),
+  /** Domaine affiché en premier dans l'onglet Mail. */
+  mailDomain: z.string().optional(),
 })
 
 export const DbFileZ = z.object({
@@ -253,27 +257,32 @@ export const ParcelInputZ = z.object({
   note: z.string().trim().max(120).optional(),
 })
 
-/** Nom d'un document de profil : un simple nom de fichier, jamais un chemin. */
+export const DomainZ = z.string().trim().toLowerCase().max(253).regex(/^@?([a-z0-9-]+\.)+[a-z]{2,}$/, 'Domaine invalide').transform((d) => d.replace('@', ''))
+
 export const MailInputZ = z.object({
   /** Une ou plusieurs adresses (lignes ou virgules) ; un nom sans « @ » prend `domain`. */
   emails: z.string().trim().min(1).max(20_000),
-  domain: z.string().trim().toLowerCase().regex(/^@?([a-z0-9-]+\.)+[a-z]{2,}$/, 'Domaine invalide').transform((d) => d.replace('@', '')).optional(),
+  domain: DomainZ.optional(),
   profileId: z.string().optional(),
   note: z.string().trim().max(120).optional(),
 })
 
 const Address = z.string().trim().toLowerCase().max(254).refine(isEmail, 'Adresse mail invalide')
-export const MailboxInputZ = z.object({ user: Address, password: z.string().min(1).max(256) })
+/** Sans mot de passe : celui que l'app a créé. */
+export const MailboxInputZ = z.object({ user: Address, password: z.string().min(1).max(256).optional() })
+/** `profileId: null` délie l'adresse. */
+export const MailPatchZ = z.object({ profileId: z.string().nullable().optional(), note: z.string().trim().max(120).optional() })
 export const MailDomainZ = z.string().min(1).max(253)
 export const MailAddressZ = Address
 export const MailRefZ = z.object({ folder: z.string().min(1).max(200), uid: z.number().int().positive() })
 export const MailRefsZ = z.array(MailRefZ).min(1).max(400)
 export const MailActionZ = z.enum(['seen', 'trash', 'pdf'])
 
+/** Nom d'un document de profil : un simple nom de fichier, jamais un chemin. */
 export const DocNameZ = z.string().min(1).max(255).refine((n) => !/[\\/]/.test(n) && !n.startsWith('.'), 'Nom de document invalide')
 
 export const ProxyDefaultsZ = z.object({ protocol: ProxyProtocolZ, type: ProxyTypeZ, mode: ProxyModeZ })
-export const SettingsPatchZ = SettingsZ.partial()
+export const SettingsPatchZ = SettingsZ.partial().extend({ mailDomain: DomainZ.optional() })
 export const GroupPatchZ = z.object({ name: Name40.optional(), color: CardColorZ.optional() })
 export const ExportOptsZ = z.object({ password: z.string().min(8).max(256), includeProxy: z.boolean() })
 export const ImportOptsZ = z.object({ password: z.string().min(1).max(256) })

@@ -120,7 +120,7 @@ export function App() {
                       onConfirm={setConfirm}
                     />
                   )}
-                  {view === 'mail' && <MailView state={state} onOpenSheet={setSheetId} />}
+                  {view === 'mail' && <MailView state={state} onOpenSheet={setSheetId} onConfirm={setConfirm} />}
                   {view === 'parcels' && <ParcelsView state={state} />}
                   {view === 'settings' && <SettingsView state={state} onImportProfile={() => setImportProfile(true)} />}
                 </motion.div>

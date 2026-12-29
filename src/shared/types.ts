@@ -32,6 +32,7 @@ export type MailAccount = z.infer<typeof S.MailAccountZ>
 export type MailInput = z.infer<typeof S.MailInputZ>
 export type Mailbox = z.infer<typeof S.MailboxZ>
 export type MailboxInput = z.infer<typeof S.MailboxInputZ>
+export type MailPatch = z.infer<typeof S.MailPatchZ>
 export type MailRef = z.infer<typeof S.MailRefZ>
 export type MailAction = z.infer<typeof S.MailActionZ>
 export interface MailMessage extends MailRef { from: string; fromName?: string; to: string[]; subject: string; date: string; seen: boolean; spam: boolean; pdf: boolean }
@@ -61,7 +62,7 @@ export interface AppState {
   parcels: Parcel[]
   mails: MailAccount[]
   /** Boîtes connectées, sans leur mot de passe. */
-  mailboxes: { user: string; domain: string; autoPdf: boolean }[]
+  mailboxes: { user: string; domain: string; autoPdf: boolean; pending?: boolean }[]
   hiddenSenders: string[]
   engine: EngineInfo
   /** Contrôles après lancement en cours/terminés, par profil lancé (toast natif). */
@@ -173,9 +174,12 @@ export interface Api {
   openSheetWindow(id: string): Promise<void>
   /** Ajoute une ou plusieurs adresses ; renvoie le nombre d'ajouts. */
   addMails(input: MailInput): Promise<number>
+  updateMail(id: string, patch: MailPatch): Promise<void>
   deleteMail(id: string): Promise<void>
   /** `id` : mail de la liste, ou profil (mail de sa fiche). Domaine IONOS : fenêtre commune au domaine ; sinon profil relié, ou fenêtre à part. */
   openMail(id: string): Promise<void>
+  /** Copie le mot de passe de la boîte du domaine ; le crée la première fois. Jamais envoyé à l'écran. */
+  copyMailboxPassword(domain: string): Promise<void>
   /** Vérifie la connexion IMAP puis garde le mot de passe chiffré. */
   connectMailbox(input: MailboxInput): Promise<void>
   disconnectMailbox(domain: string): Promise<void>
@@ -186,6 +190,8 @@ export interface Api {
   /** Action groupée ; renvoie le nombre de mails traités, ou de PDF enregistrés. */
   mailAction(domain: string, action: MailAction, refs: MailRef[]): Promise<number>
   hideSender(address: string, hidden: boolean): Promise<void>
+  /** Webmail IONOS du domaine, dans une fenêtre de l'app. */
+  openWebmail(domain: string): Promise<void>
   /** Dossier des PDF reçus par les adresses sans profil. */
   openMailPdfFolder(): Promise<void>
 }

@@ -1,5 +1,5 @@
 import { resolveMx } from 'node:dns/promises'
-import { app, BrowserWindow, dialog, Menu, screen, session, shell, type IpcMainInvokeEvent } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, Menu, screen, session, shell, type IpcMainInvokeEvent } from 'electron'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { APP_NAME, FILE_EXT } from '../shared/brand'
@@ -113,6 +113,7 @@ const host: Host = {
     void w.loadURL(url)
   },
   resolveMx: async (d) => (await resolveMx(d)).map((r) => r.exchange),
+  copyText: (t) => clipboard.writeText(t),
   openPath: (p) => void shell.openPath(p),
   openUrl: (u) => void shell.openExternal(u),
   popupMenu(items) {

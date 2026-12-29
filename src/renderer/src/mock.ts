@@ -87,7 +87,7 @@ export function createMockApi(): Api {
     found: true, version: '150.0.7737.62', major: 150, os: 'windows', osLabel: 'Windows 11',
     path: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
   }
-  const settings: Settings = structuredClone(DEFAULT_SETTINGS)
+  const settings: Settings = { ...structuredClone(DEFAULT_SETTINGS), mailDomain: 'mondomaine.example' }
   const stateSubs = new Set<(s: AppState) => void>()
   const eventSubs = new Set<(e: AppEvent) => void>()
   const scripted = new Map<string, number>()
@@ -143,13 +143,32 @@ export function createMockApi(): Api {
     { id: 'pc-1', carrier: 'ups', number: '1Z999AA10123456784', profileId: 'cu', note: 'Commande Amazon', createdAt: new Date(now - DAY).toISOString() },
     { id: 'pc-2', carrier: 'dhl', number: '1234567890', profileId: 'bf', note: 'Retour', createdAt: new Date(now - 3 * HOUR).toISOString() },
   ]
-  const mails: MailAccount[] = [{ id: 'ml-1', email: 'contact.demo@outlook.example', note: 'Boîte commune', createdAt: new Date(now - 2 * DAY).toISOString() }]
-  const mailboxes: AppState['mailboxes'] = [{ user: '*@domaine.example', domain: 'domaine.example', autoPdf: false }]
+  const own = (name: string, h: number, profileId?: string, note?: string): MailAccount => ({ id: `ml-${name}`, email: `${name}@mondomaine.example`, profileId, note, createdAt: new Date(now - h * HOUR).toISOString() })
+  const mails: MailAccount[] = [
+    own('arthur.dupont', 90, 'bf', 'Boutique'), own('carotte22', 80), own('marie.durand', 70, 'cu'), own('livraisons', 60, undefined, 'Colis'),
+    { id: 'ml-1', email: 'contact.demo@outlook.example', note: 'Boîte commune', createdAt: new Date(now - 2 * DAY).toISOString() },
+  ]
+  const mailboxes: AppState['mailboxes'] = [{ user: '*@mondomaine.example', domain: 'mondomaine.example', autoPdf: false }]
   const hiddenSenders: string[] = []
-  let inbox: MailMessage[] = Array.from({ length: 14 }, (_, i) => ({
-    folder: 'INBOX', uid: i + 1, spam: i === 4, seen: i > 3, pdf: i % 3 === 0,
-    from: i % 2 ? 'boutique@shop.example' : 'pub@news.example', fromName: i % 2 ? 'Boutique' : 'Actualités',
-    to: [i % 2 ? 'arthur.dupont@domaine.example' : 'carotte22@domaine.example'], subject: i % 3 ? `Votre commande n° ${100 + i}` : `Facture ${100 + i}`, date: new Date(now - i * HOUR).toISOString(),
+  // [heures, expéditeur, adresse, destinataire, objet, PDF, lu, spam]
+  const demoMails: [number, string, string, string, string, boolean?, boolean?, boolean?][] = [
+    [0.2, 'Atelier Cassis', 'compte@ateliercassis.example', 'arthur.dupont', 'Votre code de vérification : 418 203'],
+    [1.5, 'Transport Express', 'suivi@transport.example', 'livraisons', 'Votre colis arrive demain entre 9 h et 13 h'],
+    [3, 'Librairie du Port', 'commandes@librairieduport.example', 'marie.durand', 'Facture n° 2048', true],
+    [6, 'Atelier Cassis', 'commandes@ateliercassis.example', 'arthur.dupont', 'Commande confirmée : 2 articles', true, true],
+    [20, 'Studio Lagune', 'bonjour@lagune.example', 'carotte22', 'Bienvenue chez Lagune', false, true],
+    [27, 'Gagnez un téléphone', 'promo@offres.example', 'carotte22', 'Vous avez été tiré au sort', false, false, true],
+    [31, 'Transport Express', 'suivi@transport.example', 'livraisons', 'Colis expédié', false, true],
+    [50, 'Librairie du Port', 'commandes@librairieduport.example', 'marie.durand', 'Votre commande est prête', false, true],
+    [55, 'Studio Lagune', 'factures@lagune.example', 'carotte22', 'Reçu de paiement de décembre', true, true],
+    [74, '', 'inconnu@exemple.example', 'contact', 'Demande de renseignements', false, true],
+    [98, 'Atelier Cassis', 'newsletter@ateliercassis.example', 'arthur.dupont', 'Les nouveautés de la semaine', false, true],
+    [120, 'Transport Express', 'suivi@transport.example', 'arthur.dupont', 'Preuve de livraison', true, true],
+    [170, 'Librairie du Port', 'newsletter@librairieduport.example', 'marie.durand', 'Nos coups de cœur de l’hiver', false, true],
+    [400, 'Studio Lagune', 'bonjour@lagune.example', 'carotte22', 'Conditions générales mises à jour', false, true],
+  ]
+  let inbox: MailMessage[] = demoMails.map(([h, fromName, from, to, subject, pdf = false, seen = false, spam = false], i) => ({
+    folder: spam ? 'Spam' : 'INBOX', uid: i + 1, spam, seen, pdf, from, fromName: fromName || undefined, to: [`${to}@mondomaine.example`], subject, date: new Date(now - h * HOUR).toISOString(),
   }))
   const inRefs = (refs: MailRef[]) => (m: MailMessage) => refs.some((r) => r.uid === m.uid && r.folder === m.folder)
   // Partage de connexion simulé : toujours une IP mobile (Orange, Paris).
@@ -639,16 +658,33 @@ export function createMockApi(): Api {
       push()
       return emails.length
     },
+    async updateMail(id, patch) {
+      const m = mails.find((x) => x.id === id)
+      if (!m) throw new Error('Mail introuvable')
+      if (patch.profileId !== undefined) m.profileId = patch.profileId ? mustProfile(patch.profileId).id : undefined
+      if (patch.note !== undefined) m.note = patch.note || undefined
+      push()
+    },
     async deleteMail(id) {
       const i = mails.findIndex((x) => x.id === id)
       if (i >= 0) mails.splice(i, 1)
       push()
     },
-    async connectMailbox({ user }) {
+    async copyMailboxPassword(domain) {
+      if (!mailboxes.some((b) => b.domain === domain)) mailboxes.push({ user: `*@${domain}`, domain, autoPdf: false, pending: true })
+      push()
+    },
+    async connectMailbox({ user, password }) {
       const domain = user.trim().toLowerCase().split('@')[1]
       if (!domain) throw new Error('Adresse mail invalide')
-      await api.disconnectMailbox(domain)
+      await sleep(900)
+      const old = mailboxes.find((b) => b.domain === domain)
+      if (!password && !old) throw new Error("Copiez d'abord le mot de passe de la boîte")
+      // Démo : le mot de passe « refus » montre l'écran d'échec.
+      if (password === 'refus') throw new Error('Connexion refusée par le serveur mail : adresse ou mot de passe incorrect')
+      if (old) mailboxes.splice(mailboxes.indexOf(old), 1)
       mailboxes.push({ user: user.trim(), domain, autoPdf: false })
+      settings.mailDomain = domain
       push()
     },
     async disconnectMailbox(domain) {
@@ -660,13 +696,18 @@ export function createMockApi(): Api {
       for (const b of mailboxes) if (b.domain === domain) b.autoPdf = on
       push()
     },
-    listMessages: async (domain, address) =>
-      structuredClone(inbox.filter((m) => m.to[0].endsWith(`@${domain}`) && (!address || m.to.includes(address.toLowerCase())) && !hiddenSenders.includes(m.from))),
+    listMessages: async (domain, address) => (
+      await sleep(500),
+      structuredClone(inbox.filter((m) => m.to[0].endsWith(`@${domain}`) && (!address || m.to.includes(address.toLowerCase())) && !hiddenSenders.includes(m.from)))
+    ),
     async readMessage(_domain, ref) {
       const m = inbox.find(inRefs([ref]))
       if (!m) throw new Error('Mail introuvable')
+      await sleep(250)
       m.seen = true
-      return { html: `<h2>${m.subject}</h2><p>Bonjour, <a href="https://example.com/">voir la commande</a>.</p>`, attachments: m.pdf ? ['facture.pdf'] : [] }
+      if (m.uid === 10) return { text: 'Bonjour,\n\nPouvez-vous me dire si l’article est encore disponible ?\n\nMerci,\nCamille', attachments: [] }
+      const html = `<div style="max-width:560px;margin:24px auto;font-family:Helvetica,Arial,sans-serif;font-size:15px;line-height:1.55;color:#222"><h2 style="font-size:20px">${m.subject}</h2><p>Bonjour,</p><p>Merci pour votre confiance. Vous trouverez le détail ci-dessous.</p><p><a href="https://example.com/" style="display:inline-block;background:#222;color:#fff;padding:10px 18px;border-radius:6px;text-decoration:none">Voir le détail</a></p><p style="color:#777;font-size:13px">${m.fromName ?? m.from}</p></div>`
+      return { html, attachments: m.pdf ? ['document.pdf'] : [] }
     },
     async mailAction(_domain, action, refs) {
       const hit = inbox.filter(inRefs(refs))
@@ -680,6 +721,9 @@ export function createMockApi(): Api {
       if (hidden && i < 0) hiddenSenders.push(address)
       if (!hidden && i >= 0) hiddenSenders.splice(i, 1)
       push()
+    },
+    async openWebmail(domain) {
+      toast('info', `Webmail de ${domain} : s'ouvre dans une fenêtre de l'application de bureau`)
     },
     async openMailPdfFolder() {
       toast('info', "Ouverture du dossier : disponible dans l'application de bureau")

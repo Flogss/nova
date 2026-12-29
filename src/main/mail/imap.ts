@@ -72,7 +72,8 @@ export const readMessage = (c: ImapFlow, ref: MailRef): Promise<MailContent> =>
   inFolder(c, ref.folder, async () => {
     const p = await parse(c, ref.uid)
     await c.messageFlagsAdd(ref.uid, ['\\Seen'], { uid: true })
-    return { html: p.html, text: p.text, attachments: p.attachments.flatMap((a) => (a.filename ? [a.filename] : [])) }
+    // <link rel="dns-prefetch"> échappe à la CSP et trahirait l'ouverture du mail : remplacé par une balise sans effet, lue pareil par le navigateur.
+    return { html: p.html?.replace(/<link\b/gi, '<basefont'), text: p.text, attachments: p.attachments.flatMap((a) => (a.filename ? [a.filename] : [])) }
   })
 
 const byFolder = (refs: MailRef[]) => {

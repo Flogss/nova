@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { randomInt, randomUUID } from 'node:crypto'
 import { constants as fsConstants, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { basename, extname, join } from 'node:path'
 import { fetch } from 'undici'
@@ -58,6 +58,7 @@ export interface Host {
   openMailWindow(key: string, title: string, url: string): void
   /** Serveurs mail d'un domaine. */
   resolveMx(domain: string): Promise<string[]>
+  copyText(text: string): void
   /** Serveur IMAP de remplacement (tests). */
   imapServer?: ImapServer
   openPath(path: string): void
@@ -81,6 +82,15 @@ const nowIso = () => new Date().toISOString()
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e)).split('\n')[0]
 const NO_TETHER = "Partage de connexion non détecté : connectez l'ordinateur au partage de connexion de votre téléphone (l'IP actuelle n'est pas une IP mobile)."
 const tetherTaken = (name: string) => `« ${name} » utilise déjà le partage de connexion : un seul profil à la fois sur la même IP.`
+
+const PASSWORD_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789-_!'
+/** 20 caractères, avec majuscule, minuscule, chiffre et signe ; sans 0/O ni 1/l/I, pénibles à recopier à la main. */
+function newMailPassword(): string {
+  for (;;) {
+    const p = Array.from({ length: 20 }, () => PASSWORD_CHARS[randomInt(PASSWORD_CHARS.length)]).join('')
+    if ([/[A-Z]/, /[a-z]/, /\d/, /[-_!]/].every((r) => r.test(p))) return p
+  }
+}
 
 export function createCore(host: Host): Core {
   const dbFile = join(host.dataDir, 'data', 'db.json')
@@ -139,7 +149,7 @@ export function createCore(host: Host): Core {
     for (const p of db.profiles) p.score = scoreOf(p).total
     return structuredClone({
       profiles: db.profiles, proxies: db.proxies.map(pub), groups: db.groups, settings: db.settings, running: running(), engine, parcels: db.parcels, mails: db.mails,
-      mailboxes: db.mailboxes.map((b) => ({ user: b.user, domain: domainOf(b.user), autoPdf: b.autoPdf })), hiddenSenders: db.hiddenSenders,
+      mailboxes: db.mailboxes.map((b) => ({ user: b.user, domain: domainOf(b.user), autoPdf: b.autoPdf, pending: b.pending })), hiddenSenders: db.hiddenSenders,
       leaks, dataDir: host.dataDir, version: host.version,
     })
   }
@@ -366,14 +376,15 @@ export function createCore(host: Host): Core {
   const mailPdfDir = join(host.dataDir, 'mail-pdf')
   function mailbox(domain: string) {
     const b = db.mailboxes.find((x) => domainOf(x.user) === domain)
-    if (!b) throw new Error('Boîte mail non connectée')
+    if (!b || b.pending) throw new Error('Boîte mail non connectée')
     return b
   }
-  function login(b: Mailbox) {
+  function passwordOf(b: Mailbox) {
     const pass = host.unseal(b.passwordEnc)
-    if (!pass) throw new Error(`Mot de passe de ${b.user} illisible : reconnectez la boîte`)
-    return { ...(host.imapServer ?? IONOS_IMAP), user: b.user, pass }
+    if (!pass) throw new Error(`Mot de passe de ${b.user} illisible : déconnectez la boîte puis reconnectez-la`)
+    return pass
   }
+  const login = (b: Mailbox) => ({ ...(host.imapServer ?? IONOS_IMAP), user: b.user, pass: passwordOf(b) })
   /** PDF rangés dans les documents du profil destinataire, sinon dans mail-pdf/<adresse>. */
   function savePdfs(b: Mailbox, to: string[], pdfs: Pdf[]) {
     const mine = to.filter((a) => domainOf(a) === domainOf(b.user))
@@ -385,23 +396,32 @@ export function createCore(host: Host): Core {
     }
   }
   let checkingPdf = false
+  const refused = new WeakSet<Mailbox>() // mot de passe refusé : plus d'essai automatique, l'hébergeur pourrait bloquer la boîte
   async function checkNewPdfs() {
     if (checkingPdf) return
     checkingPdf = true
     try {
-      for (const b of db.mailboxes.filter((x) => x.autoPdf)) {
+      for (const b of db.mailboxes.filter((x) => x.autoPdf && !refused.has(x))) {
         let n = 0
-        // Panne réseau : on réessaie au prochain passage, le repère n'a pas avancé.
-        await withImap(login(b), (c) =>
-          collectNewPdfs(c, b.cursor, (to, from, pdfs) => {
-            if (!b.autoPdf || db.hiddenSenders.includes(from)) return
-            savePdfs(b, to, pdfs)
-            n += pdfs.length
-          }, (cur) => {
-            b.cursor = cur
-            saver.schedule()
-          }),
-        ).catch((e: Error) => console.warn(`PDF automatiques (${domainOf(b.user)}) : ${e.message}`))
+        try {
+          await withImap(login(b), (c) =>
+            collectNewPdfs(c, b.cursor, (to, from, pdfs) => {
+              if (!b.autoPdf || db.hiddenSenders.includes(from)) return
+              savePdfs(b, to, pdfs)
+              n += pdfs.length
+            }, (cur) => {
+              b.cursor = cur
+              saver.schedule()
+            }),
+          )
+        } catch (e) {
+          // Panne réseau : on réessaie au prochain passage, le repère n'a pas avancé.
+          console.warn(`PDF automatiques (${domainOf(b.user)}) : ${(e as Error).message}`)
+          if (/mot de passe/i.test((e as Error).message)) {
+            refused.add(b)
+            toast('error', `PDF automatiques en pause : mot de passe refusé pour ${domainOf(b.user)}`)
+          }
+        }
         if (n) toast('success', `${n} PDF ${n > 1 ? 'enregistrés' : 'enregistré'} depuis ${domainOf(b.user)}`)
       }
     } finally {
@@ -970,6 +990,14 @@ export function createCore(host: Host): Core {
       push()
       return emails.length
     },
+    async updateMail(id, patch) {
+      const m = db.mails.find((x) => x.id === id)
+      if (!m) throw new Error('Mail introuvable')
+      if (patch.profileId) profile(patch.profileId)
+      if (patch.profileId !== undefined) m.profileId = patch.profileId ?? undefined
+      if (patch.note !== undefined) m.note = patch.note || undefined
+      push()
+    },
     async deleteMail(id) {
       db.mails = db.mails.filter((m) => m.id !== id)
       push()
@@ -994,12 +1022,25 @@ export function createCore(host: Host): Core {
       host.openMailWindow(m!.id, email, url)
     },
 
+    async copyMailboxPassword(domain) {
+      let b = db.mailboxes.find((x) => domainOf(x.user) === domain)
+      if (!b) {
+        b = { user: `*@${domain}`, passwordEnc: host.seal(newMailPassword()), autoPdf: false, pending: true }
+        db.mailboxes.push(b)
+        push()
+        saver.flush() // sur le disque avant d'être collé chez IONOS : personne d'autre ne le connaît
+      }
+      host.copyText(passwordOf(b))
+    },
     async connectMailbox({ user, password }) {
       const domain = domainOf(user)
       const old = db.mailboxes.find((x) => domainOf(x.user) === domain)
-      const b: Mailbox = { user, passwordEnc: host.seal(password), autoPdf: old?.autoPdf ?? false, cursor: old?.user === user ? old.cursor : undefined }
+      const passwordEnc = password ? host.seal(password) : old?.passwordEnc
+      if (!passwordEnc) throw new Error("Copiez d'abord le mot de passe de la boîte")
+      const b: Mailbox = { user, passwordEnc, autoPdf: old?.autoPdf ?? false, cursor: old?.user === user ? old.cursor : undefined }
       await withImap(login(b), async () => {})
       db.mailboxes = [...db.mailboxes.filter((x) => domainOf(x.user) !== domain), b]
+      db.settings.mailDomain = domain
       push()
     },
     async disconnectMailbox(domain) {
@@ -1014,7 +1055,9 @@ export function createCore(host: Host): Core {
       push()
     },
     async listMessages(domain, address) {
-      const all = await withImap(login(mailbox(domain)), (c) => listMessages(c, address))
+      const b = mailbox(domain)
+      const all = await withImap(login(b), (c) => listMessages(c, address))
+      refused.delete(b)
       return all.filter((m) => !db.hiddenSenders.includes(m.from)).slice(0, 200)
     },
     readMessage: async (domain, ref) => withImap(login(mailbox(domain)), (c) => readMessage(c, ref)),
@@ -1036,6 +1079,7 @@ export function createCore(host: Host): Core {
       db.hiddenSenders = [...db.hiddenSenders.filter((x) => x !== address), ...(hidden ? [address] : [])]
       push()
     },
+    openWebmail: async (domain) => host.openMailWindow(domain, domain, IONOS_URL),
     async openMailPdfFolder() {
       mkdirSync(mailPdfDir, { recursive: true })
       host.openPath(mailPdfDir)

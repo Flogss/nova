@@ -10,12 +10,13 @@ import { fakeHost } from './fakehost'
 interface Msg { uid: number; from: string; to: string; subject: string; pdf?: boolean; seen?: boolean }
 const PDF = Buffer.from('%PDF-1.4 test').toString('base64')
 const raw = (m: Msg) =>
-  [`From: <${m.from}>`, `To: <${m.to}>`, `Subject: ${m.subject}`, 'MIME-Version: 1.0', 'Content-Type: multipart/mixed; boundary=B', '', '--B', 'Content-Type: text/html', '', '<p>Bonjour</p>',
+  [`From: <${m.from}>`, `To: <${m.to}>`, `Subject: ${m.subject}`, 'MIME-Version: 1.0', 'Content-Type: multipart/mixed; boundary=B', '', '--B', 'Content-Type: text/html', '', '<LINK rel="dns-prefetch" href="https://x.example"><p>Bonjour</p>',
     ...(m.pdf ? ['--B', 'Content-Type: application/pdf; name="../facture.pdf"', 'Content-Disposition: attachment; filename="../facture.pdf"', 'Content-Transfer-Encoding: base64', '', PDF] : []), '--B--', ''].join('\r\n')
 const addr = (a: string) => `((NIL NIL "${a.split('@')[0]}" "${a.split('@')[1]}"))`
 
-/** Juste assez d'IMAP pour imapflow : une boîte INBOX et une corbeille. */
-function fakeImap(box: Msg[], bin: Msg[]) {
+/** Juste assez d'IMAP pour imapflow : une boîte INBOX et une corbeille. `passwords` : ceux qui sont acceptés. */
+function fakeImap(box: Msg[], bin: Msg[], passwords = ['bon-mdp']) {
+  let logins = 0
   const range = (set: string) => {
     const max = Math.max(0, ...box.map((m) => m.uid))
     return (u: number) => set.split(',').some((p) => {
@@ -28,8 +29,9 @@ function fakeImap(box: Msg[], bin: Msg[]) {
     const cmd = rest.join(' ')
     const say = (x: string) => s.write(`${x}\r\n`)
     const ok = () => say(`${tag} OK fait`)
+    if (/^LOGIN/i.test(cmd)) logins++
     if (/^CAPABILITY/i.test(cmd)) say('* CAPABILITY IMAP4rev1 MOVE UIDPLUS')
-    else if (/^LOGIN/i.test(cmd) && !cmd.includes('bon-mdp')) return say(`${tag} NO [AUTHENTICATIONFAILED] refus`)
+    else if (/^LOGIN/i.test(cmd) && !passwords.some((p) => cmd.includes(p))) return say(`${tag} NO [AUTHENTICATIONFAILED] refus`)
     else if (/^LIST|^XLIST|^LSUB/i.test(cmd)) say('* LIST (\\HasNoChildren) "/" INBOX\r\n* LIST (\\HasNoChildren \\Trash) "/" Corbeille')
     else if (/^SELECT|^EXAMINE/i.test(cmd)) say(`* ${box.length} EXISTS\r\n* FLAGS (\\Seen)\r\n* OK [UIDVALIDITY 7] ok\r\n* OK [UIDNEXT ${Math.max(0, ...[...box, ...bin].map((m) => m.uid)) + 1}] ok`)
     else if (/^UID SEARCH/i.test(cmd)) {
@@ -70,7 +72,7 @@ function fakeImap(box: Msg[], bin: Msg[]) {
       }
     })
   })
-  return new Promise<{ port: number; close: () => void }>((ok) => srv.listen(0, '127.0.0.1', () => ok({ port: (srv.address() as AddressInfo).port, close: () => srv.close() })))
+  return new Promise<{ port: number; close: () => void; logins: () => number }>((ok) => srv.listen(0, '127.0.0.1', () => ok({ port: (srv.address() as AddressInfo).port, close: () => srv.close(), logins: () => logins })))
 }
 
 it('boîte du domaine : lecture par adresse, actions groupées, expéditeur masqué, PDF automatiques', async () => {
@@ -96,7 +98,7 @@ it('boîte du domaine : lecture par adresse, actions groupées, expéditeur masq
     const mine = await core.listMessages('d.example', 'dupont@d.example')
     expect(mine.map((m) => [m.uid, m.pdf, m.from]).sort()).toEqual([[2, false, 'pub@x.example'], [3, true, 'shop@x.example']])
     const c = await core.readMessage('d.example', { folder: 'INBOX', uid: 3 })
-    expect([c.html?.trim(), c.attachments.length, box[2].seen]).toEqual(['<p>Bonjour</p>', 1, true])
+    expect([c.html?.trim(), c.attachments.length, box[2].seen]).toEqual(['<basefont rel="dns-prefetch" href="https://x.example"><p>Bonjour</p>', 1, true]) // <link> neutralisé
 
     await core.hideSender('pub@x.example', true)
     expect((await core.listMessages('d.example')).map((m) => m.uid).sort()).toEqual([1, 3])
@@ -124,6 +126,83 @@ it('boîte du domaine : lecture par adresse, actions groupées, expéditeur masq
     expect([box.map((m) => m.uid), bin.map((m) => m.uid)]).toEqual([[2, 3, 5], [1, 4]])
     await core.disconnectMailbox('d.example')
     await expect(core.listMessages('d.example')).rejects.toThrow('non connectée')
+  } finally {
+    await core.shutdown()
+    srv.close()
+  }
+})
+
+it("mot de passe créé par l'app : enregistré avant la copie, jamais montré, gardé jusqu'à la connexion", async () => {
+  const passwords: string[] = []
+  const srv = await fakeImap([], [], passwords)
+  const dir = mkdtempSync(join(tmpdir(), 'feur-mdp-'))
+  const { host, copied, opened } = fakeHost(dir)
+  host.imapServer = { host: '127.0.0.1', port: srv.port, secure: false }
+  const user = '*@d.example'
+  let core = createCore(host)
+  try {
+    await expect(core.connectMailbox({ user })).rejects.toThrow("Copiez d'abord")
+    await core.copyMailboxPassword('d.example')
+    expect(copied[0]).toMatch(/^(?=.*[A-Z])(?=.*[a-z])(?=.*\d)(?=.*[-_!])[\w!-]{20}$/)
+    const state = await core.getState()
+    expect(state.mailboxes).toEqual([{ user, domain: 'd.example', autoPdf: false, pending: true }])
+    expect(JSON.stringify(state)).not.toContain(copied[0])
+    // Déjà sur le disque, chiffré, au moment de la copie.
+    const saved = JSON.parse(readFileSync(join(dir, 'data', 'db.json'), 'utf8')).mailboxes[0]
+    expect([saved.pending, host.unseal(saved.passwordEnc)]).toEqual([true, copied[0]])
+
+    // Boîte pas encore créée : refus, mais le mot de passe reste le même, même après un redémarrage.
+    await expect(core.connectMailbox({ user })).rejects.toThrow('mot de passe incorrect')
+    await expect(core.listMessages('d.example')).rejects.toThrow('non connectée')
+    await core.shutdown()
+    core = createCore(host)
+    await core.copyMailboxPassword('d.example')
+    expect(copied[1]).toBe(copied[0])
+
+    passwords.push(copied[0]) // l'utilisateur crée la boîte chez IONOS
+    await core.connectMailbox({ user })
+    const after = await core.getState()
+    expect([after.mailboxes[0].pending, after.settings.mailDomain]).toEqual([undefined, 'd.example'])
+    expect(await core.listMessages('d.example')).toEqual([])
+    await core.copyMailboxPassword('d.example') // encore copiable, pour le webmail
+    expect(copied[2]).toBe(copied[0])
+    await core.openWebmail('d.example')
+    expect(opened).toEqual(['mail:d.example:https://mail.ionos.fr/'])
+
+    // Adresse reliée à un profil puis déliée.
+    const p = await core.createProfile({ name: 'Arthur', cookies: { target: 300, generateOnCreate: false } })
+    await core.addMails({ emails: 'arthur', domain: 'd.example' })
+    const { id } = (await core.getState()).mails[0]
+    await core.updateMail(id, { profileId: p.id, note: 'Boutique' })
+    expect((await core.getState()).mails[0]).toMatchObject({ profileId: p.id, note: 'Boutique' })
+    await expect(core.updateMail(id, { profileId: 'inconnu' })).rejects.toThrow('Profil introuvable')
+    await core.updateMail(id, { profileId: null })
+    expect((await core.getState()).mails[0]).toMatchObject({ note: 'Boutique' })
+    expect((await core.getState()).mails[0].profileId).toBeUndefined()
+  } finally {
+    await core.shutdown()
+    srv.close()
+  }
+})
+
+it('mot de passe refusé : les PDF automatiques n\'insistent pas, et reprennent quand la connexion remarche', async () => {
+  const passwords = ['bon-mdp']
+  const srv = await fakeImap([], [], passwords)
+  const { host } = fakeHost(mkdtempSync(join(tmpdir(), 'feur-refus-')))
+  host.imapServer = { host: '127.0.0.1', port: srv.port, secure: false }
+  const core = createCore(host)
+  try {
+    await core.connectMailbox({ user: '*@d.example', password: 'bon-mdp' })
+    await core.setAutoPdf('d.example', true)
+    passwords[0] = 'changé chez IONOS'
+    const before = srv.logins()
+    await core.checkNewPdfs()
+    await core.checkNewPdfs()
+    expect(srv.logins() - before).toBe(1)
+    passwords[0] = 'bon-mdp'
+    await core.listMessages('d.example')
+    await core.checkNewPdfs()
+    expect(srv.logins() - before).toBe(3)
   } finally {
     await core.shutdown()
     srv.close()

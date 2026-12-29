@@ -54,8 +54,10 @@ export const ARGS = {
   testConnection: z.tuple([]),
   openSheetWindow: z.tuple([id]),
   addMails: z.tuple([S.MailInputZ]),
+  updateMail: z.tuple([id, S.MailPatchZ]),
   deleteMail: z.tuple([id]),
   openMail: z.tuple([id]),
+  copyMailboxPassword: z.tuple([S.DomainZ]),
   connectMailbox: z.tuple([S.MailboxInputZ]),
   disconnectMailbox: z.tuple([S.MailDomainZ]),
   setAutoPdf: z.tuple([S.MailDomainZ, z.boolean()]),
@@ -63,6 +65,7 @@ export const ARGS = {
   readMessage: z.tuple([S.MailDomainZ, S.MailRefZ]),
   mailAction: z.tuple([S.MailDomainZ, S.MailActionZ, S.MailRefsZ]),
   hideSender: z.tuple([S.MailAddressZ, z.boolean()]),
+  openWebmail: z.tuple([S.DomainZ]),
   openMailPdfFolder: z.tuple([]),
 } satisfies { [K in ApiMethod]: z.ZodType<Parameters<Api[K]>> }
 

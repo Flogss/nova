@@ -1,222 +1,227 @@
 import { useState } from 'react'
-import { Copy, ExternalLink, FolderOpen, IdCard, Inbox as InboxIcon, Mail, Plug, Plus, Trash2 } from 'lucide-react'
-import type { AppState, Profile } from '../../../shared/types'
+import { ChevronDown, Copy, ExternalLink, IdCard, Inbox, Mail, Plus, Settings2, Trash2 } from 'lucide-react'
+import type { AppState } from '../../../shared/types'
+import { GMAIL_URL } from '../../../shared/constants'
 import { webmailOf } from '../../../shared/derive'
-import { plural } from '../../../shared/format'
-import { api, run, toast } from '../api'
-import { Inbox } from '../features/Inbox'
-import { Button, Field, IconButton, PageHeader, Toggle, cx, gradient, inputCls } from '../ui'
+import { api, run } from '../api'
+import { Blank, Messages, Tile, useInbox, type Address } from '../features/Inbox'
+import { MailSettingsModal, NewAddressesModal, copyText } from '../features/MailForms'
+import { MailSetup } from '../features/MailSetup'
+import { Button, IconButton, PageHeader, cx, type ConfirmOpts } from '../ui'
 
-interface Row { key: string; email: string; profile?: Profile; note?: string; mailId?: string }
+const domainOf = (a: Address) => a.email.split('@')[1].toLowerCase()
+const titleOf = (a: Address) => a.email + (a.note ? ` (${a.note})` : '')
 
 /**
- * Boîtes mail : celles des fiches de profil, et celles ajoutées ici (profil facultatif).
- * Avec un profil : Chrome du profil (proxy et empreinte). Sans profil : fenêtre de l'app, session à part, connexion de l'ordinateur.
- * Domaine à soi chez IONOS : une fenêtre commune à toutes ses adresses.
+ * Boîte mail d'un domaine à soi : adresses à gauche, mails au milieu, lecture à droite.
+ * Une seule boîte IONOS (`*@domaine`) reçoit toutes les adresses. Avant sa connexion : la mise en route.
  */
-export function MailView({ state, onOpenSheet }: { state: AppState; onOpenSheet: (id: string) => void }) {
-  const [emails, setEmails] = useState('')
-  // Le dernier domaine à soi utilisé est reproposé.
-  const [domain, setDomain] = useState(() => state.mails.map((m) => m.email.split('@')[1]).findLast((d) => !webmailOf(d)) ?? state.mailboxes[0]?.domain ?? '')
-  const [profileId, setProfileId] = useState('')
-  const [note, setNote] = useState('')
-  const [adding, setAdding] = useState(false)
-  const [busy, setBusy] = useState<Record<string, boolean>>({})
-  const [inbox, setInbox] = useState<{ domain: string; address?: string }>()
-  const connected = (email: string) => state.mailboxes.find((b) => b.domain === email.split('@')[1].toLowerCase())?.domain
+export function MailView({ state, onOpenSheet, onConfirm }: { state: AppState; onOpenSheet: (id: string) => void; onConfirm: (o: ConfirmOpts) => void }) {
+  const [selected, setSelected] = useState('') // adresse en minuscules ; '' : tous les mails
+  const [modal, setModal] = useState<'new' | 'settings'>()
+  const domain = state.settings.mailDomain ?? state.mailboxes[0]?.domain ?? ''
+  const box = state.mailboxes.find((b) => b.domain === domain)
+  const connected = state.mailboxes.filter((b) => !b.pending).map((b) => b.domain)
+  const ready = connected.includes(domain)
+
   const byId = new Map(state.profiles.map((p) => [p.id, p]))
-  const rows: Row[] = [
+  const addresses: Address[] = [
     ...state.profiles.flatMap((p) => (p.identity?.email ? [{ key: `p:${p.id}`, email: p.identity.email, profile: p }] : [])),
     ...state.mails.map((m) => ({ key: m.id, email: m.email, profile: m.profileId ? byId.get(m.profileId) : undefined, note: m.note, mailId: m.id })),
   ].sort((a, b) => a.email.localeCompare(b.email))
-
-  async function add() {
-    if (!emails.trim() || adding) return
-    setAdding(true)
-    const n = await run(api.addMails({ emails, domain: domain.trim() || undefined, profileId: profileId || undefined, note: note || undefined }))
-    setAdding(false)
-    if (n) {
-      toast('success', plural(n, 'adresse créée', 'adresses créées'))
-      setEmails('')
-      setNote('')
-    }
-  }
-  async function open(r: Row) {
-    setBusy((b) => ({ ...b, [r.key]: true }))
-    await run(api.openMail(r.mailId ?? r.profile!.id))
-    setBusy((b) => ({ ...b, [r.key]: false }))
-  }
+  const mine = addresses.filter((a) => domainOf(a) === domain)
+  const others = addresses.filter((a) => domainOf(a) !== domain && !connected.includes(domainOf(a)))
+  const current = [...mine, ...others].find((a) => a.email.toLowerCase() === selected)
+  const elsewhere = !!current && others.includes(current)
+  const address = current && !elsewhere ? selected : ''
+  const inbox = useInbox(ready ? domain : '', address, state.hiddenSenders)
 
   return (
-    <>
-      <PageHeader eyebrow="Espace de travail" title="Mail" />
-      <p className="text-[13px] text-t2 -mt-2 mb-4">
-        Créez autant d'adresses que vous voulez sur votre domaine : elles arrivent toutes dans une seule boîte, l'attrape-tout <code>*@votre-domaine</code> à créer
-        une fois chez IONOS. Connectez-la ici pour lire et trier les mails dans l'app. Elle utilise la connexion de l'ordinateur, sans proxy.
-      </p>
-
-      <Mailboxes state={state} defaultDomain={domain} onOpen={(d) => setInbox({ domain: d })} />
-
-      <form
-        noValidate
-        onSubmit={(e) => {
-          e.preventDefault()
-          void add()
-        }}
-        className="rounded-[14px] bg-card border border-white/7 card-shadow p-4 mb-4 flex gap-4"
-      >
-        <Field label="Noms à créer (séparés par des virgules ou des lignes)" htmlFor="ml-emails" className="flex-1 min-w-0">
-          <textarea
-            id="ml-emails"
-            rows={5}
-            maxLength={20_000}
-            className={cx(inputCls, 'h-auto py-2 resize-none')}
-            value={emails}
-            onChange={(e) => setEmails(e.target.value)}
-            placeholder={'arthur.dupont, carotte22\nmarie.durand'}
-            autoComplete="off"
-            spellCheck={false}
-          />
-        </Field>
-        <div className="flex-1 min-w-0 grid grid-cols-2 gap-3 content-between">
-          <Field label="Domaine" htmlFor="ml-domain">
-            <input id="ml-domain" className={inputCls} maxLength={253} value={domain} onChange={(e) => setDomain(e.target.value)} placeholder="mondomaine.fr" autoComplete="off" spellCheck={false} />
-          </Field>
-          <Field label="Profil (facultatif)" htmlFor="ml-profile">
-            <select id="ml-profile" className={inputCls} value={profileId} onChange={(e) => setProfileId(e.target.value)}>
-              <option value="">Aucun</option>
-              {state.profiles.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field label="Note (facultative)" htmlFor="ml-note">
-            <input id="ml-note" className={inputCls} maxLength={120} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Usage, boutique…" />
-          </Field>
-          <Button type="submit" variant="brand" size="lg" icon={Plus} loading={adding} disabled={!emails.trim()} className="self-end">
-            Créer
+    <div className="h-[calc(100vh-92px)] flex flex-col">
+      <PageHeader eyebrow="Espace de travail" title="Mail">
+        {ready && <IconButton icon={Settings2} label="Réglages du mail" className="size-[34px]" onClick={() => setModal('settings')} />}
+        {domain && (
+          <Button variant={ready ? 'brand' : 'ghost'} icon={Plus} onClick={() => setModal('new')}>
+            Nouvelle adresse
           </Button>
-        </div>
-      </form>
+        )}
+      </PageHeader>
 
-      {rows.length === 0 ? (
-        <div className="flex flex-col items-center text-center py-16">
-          <div className="size-11 rounded-xl bg-white/5 grid place-items-center text-t2">
-            <Mail size={20} />
-          </div>
-          <h2 className="mt-5 text-lg font-semibold">Aucune boîte mail</h2>
-          <p className="mt-1.5 text-[13px] text-t2">Créez une adresse ci-dessus, ou renseignez le mail dans la fiche d'un profil.</p>
-        </div>
-      ) : (
-        <div className="rounded-[14px] bg-card border border-white/7 card-shadow overflow-hidden">
-          {rows.map((r) => (
-            <div key={r.key} className="h-14 px-4 flex items-center gap-3 border-b border-white/5 last:border-0">
-              {r.profile ? (
-                <span className="size-8 shrink-0 rounded-lg grid place-items-center text-[11px] font-bold text-white" style={{ background: gradient(r.profile.color) }}>
-                  {r.profile.initials}
-                </span>
-              ) : (
-                <span className="size-8 shrink-0 rounded-lg grid place-items-center bg-white/6 text-t2">
-                  <Mail size={15} />
-                </span>
-              )}
-              <div className="min-w-0 flex-1">
-                <div className="text-[13px] font-semibold truncate">{r.email}</div>
-                <div className="text-[11px] text-t3 truncate">
-                  {r.profile ? r.profile.name : "Sans profil · connexion de l'ordinateur"}
-                  {r.profile && state.running.includes(r.profile.id) && <span className="text-ok-text"> · lancé</span>}
-                  {r.note && ` · ${r.note}`}
+      <div className="flex-1 min-h-0 flex rounded-[14px] bg-card border border-white/7 card-shadow overflow-hidden">
+        {(addresses.length > 0 || connected.length > 0) && (
+          <nav aria-label="Adresses" className="w-[200px] min-[1200px]:w-[224px] shrink-0 flex flex-col bg-black/20 border-r border-white/7">
+            <div className="h-16 shrink-0 px-4 flex items-center gap-2.5 border-b border-white/7">
+              <span className={cx('size-2 shrink-0 rounded-full', !ready ? 'bg-t3' : inbox.error ? 'bg-danger' : 'bg-ok')} title={!ready ? 'Boîte à connecter' : inbox.error || 'Boîte connectée'} />
+              {connected.length > (ready ? 1 : 0) ? (
+                <div className="relative min-w-0 flex-1">
+                  <select
+                    aria-label="Domaine affiché"
+                    className="w-full pr-5 bg-transparent text-[13px] font-semibold truncate outline-none focus-visible:underline"
+                    value={domain}
+                    onChange={(e) => {
+                      setSelected('')
+                      void run(api.updateSettings({ mailDomain: e.target.value }))
+                    }}
+                  >
+                    {[...new Set([domain, ...connected])].sort().map((d) => (
+                      <option key={d}>{d}</option>
+                    ))}
+                  </select>
+                  <ChevronDown size={14} className="absolute right-0 top-1/2 -translate-y-1/2 text-t3 pointer-events-none" />
                 </div>
-              </div>
-              <IconButton icon={Copy} label={`Copier ${r.email}`} onClick={() => void run(navigator.clipboard.writeText(r.email).then(() => true), 'Adresse copiée')} />
-              {r.profile && <IconButton icon={IdCard} label="Fiche et documents" onClick={() => onOpenSheet(r.profile!.id)} />}
-              {r.mailId && <IconButton icon={Trash2} label={`Retirer ${r.email} de la liste`} onClick={() => void run(api.deleteMail(r.mailId!), 'Mail retiré de la liste')} />}
-              {connected(r.email) ? (
-                <>
-                  <IconButton icon={ExternalLink} label="Ouvrir le webmail" disabled={!!busy[r.key]} onClick={() => void open(r)} />
-                  <Button size="sm" icon={InboxIcon} onClick={() => setInbox({ domain: connected(r.email)!, address: r.email })}>
-                    Lire
-                  </Button>
-                </>
               ) : (
-                <Button size="sm" icon={ExternalLink} loading={!!busy[r.key]} onClick={() => void open(r)}>
-                  Ouvrir
-                </Button>
+                <span className="truncate text-[13px] font-semibold">{domain || 'Aucun domaine'}</span>
               )}
             </div>
-          ))}
-        </div>
-      )}
-      {inbox && (
-        <Inbox {...inbox} profileOf={(a) => rows.find((r) => r.email.toLowerCase() === a)?.profile?.id} onClose={() => setInbox(undefined)} />
-      )}
-    </>
+            <div className="flex-1 overflow-y-auto p-2 space-y-0.5">
+              <Item active={!current} unread={inbox.unread()} label={ready ? 'Tous les mails' : 'Mise en route'} onClick={() => setSelected('')}>
+                <span className="size-[22px] shrink-0 grid place-items-center">
+                  <Inbox size={16} strokeWidth={1.75} />
+                </span>
+              </Item>
+              {mine.map((a) => (
+                <Item key={a.key} active={current === a} unread={inbox.unread(a.email.toLowerCase())} label={a.email.split('@')[0]} title={titleOf(a)} onClick={() => setSelected(a.email.toLowerCase())}>
+                  <Tile a={a} className="size-[22px] rounded-[7px] text-[9px]" />
+                </Item>
+              ))}
+              {others.length > 0 && <div className="px-2 pt-4 pb-1.5 text-[11px] font-medium text-t3">Autres adresses</div>}
+              {others.map((a) => (
+                <Item key={a.key} active={current === a} label={a.email} title={titleOf(a)} onClick={() => setSelected(a.email.toLowerCase())}>
+                  <Tile a={a} className="size-[22px] rounded-[7px] text-[9px]" />
+                </Item>
+              ))}
+            </div>
+          </nav>
+        )}
+        <section className="flex-1 min-w-0 flex flex-col">
+          {current ? (
+            <AddressBar key={current.key} a={current} state={state} onOpenSheet={onOpenSheet} />
+          ) : (
+            ready && (
+              <header className="h-16 shrink-0 px-5 flex flex-col justify-center border-b border-white/7">
+                <h2 className="text-[15px] font-semibold">Tous les mails</h2>
+                <p className="mt-0.5 text-[12px] text-t2 truncate">
+                  {box?.user.startsWith('*@') ? `Tout ce qui arrive sur @${domain}, même à un nom que vous n'avez pas créé` : `Reçus par ${box?.user}. Pour recevoir tous les noms, connectez *@${domain}`}
+                </p>
+              </header>
+            )
+          )}
+          {elsewhere ? (
+            <Webmail key={current!.key} a={current!} />
+          ) : ready ? (
+            <Messages key={`${domain} ${address}`} domain={domain} address={address} addresses={addresses} inbox={inbox} />
+          ) : (
+            <MailSetup key={domain} domain={domain} pending={!!box?.pending} />
+          )}
+        </section>
+      </div>
+
+      <NewAddressesModal
+        open={modal === 'new'}
+        domain={domain}
+        warning={!ready ? `À lire ici une fois la boîte de ${domain} connectée.` : box?.user.startsWith('*@') ? undefined : `La boîte connectée ne reçoit que ${box?.user}. Pour recevoir tous les noms, connectez *@${domain}.`}
+        state={state}
+        onClose={() => setModal(undefined)}
+        onCreated={(emails) => setSelected(emails.length === 1 ? emails[0].toLowerCase() : '')}
+      />
+      <MailSettingsModal open={modal === 'settings'} domain={domain} state={state} onClose={() => setModal(undefined)} onConfirm={onConfirm} />
+    </div>
   )
 }
 
-/** Boîtes IONOS lues dans l'app, PDF automatiques et expéditeurs masqués. */
-function Mailboxes({ state, defaultDomain, onOpen }: { state: AppState; defaultDomain: string; onOpen: (domain: string) => void }) {
-  const [user, setUser] = useState(defaultDomain ? `*@${defaultDomain}` : '')
-  const [password, setPassword] = useState('')
-  const [busy, setBusy] = useState('')
-  async function connect() {
-    if (!user.trim() || !password || busy) return
-    setBusy('connect')
-    if (await run(api.connectMailbox({ user, password }).then(() => true), 'Boîte connectée')) setPassword('')
-    setBusy('')
-  }
-  async function auto(domain: string, on: boolean) {
-    setBusy(domain)
-    await run(api.setAutoPdf(domain, on))
-    setBusy('')
-  }
+function Item({ active, unread = 0, label, title, onClick, children }: { active: boolean; unread?: number; label: string; title?: string; onClick: () => void; children: React.ReactNode }) {
   return (
-    <div className="rounded-[14px] bg-card border border-white/7 card-shadow p-4 mb-4">
-      {state.mailboxes.map((b) => (
-        <div key={b.domain} className="flex items-center gap-3 mb-3">
-          <div className="min-w-0 flex-1">
-            <div className="text-[13px] font-semibold truncate">{b.user}</div>
-            <div className="text-[11px] text-t3">{b.user.startsWith('*@') ? `Connectée : tout nom créé avec ${b.domain} fonctionne tout de suite` : `Connectée : reçoit seulement cette adresse. Pour tout recevoir, connectez *@${b.domain}`}</div>
-          </div>
-          <span className="text-[12px] text-t2">PDF automatiques</span>
-          <Toggle label={`PDF automatiques pour ${b.domain}`} checked={b.autoPdf} disabled={!!busy} onChange={(v) => void auto(b.domain, v)} />
-          <IconButton icon={FolderOpen} label="Dossier des PDF sans profil" onClick={() => void run(api.openMailPdfFolder())} />
-          <IconButton icon={Trash2} label={`Déconnecter ${b.user}`} onClick={() => void run(api.disconnectMailbox(b.domain), 'Boîte déconnectée')} />
-          <Button size="sm" icon={InboxIcon} onClick={() => onOpen(b.domain)}>
-            Tous les mails
-          </Button>
-        </div>
-      ))}
-      <form
-        noValidate
-        className="flex items-end gap-3"
-        onSubmit={(e) => {
-          e.preventDefault()
-          void connect()
-        }}
-      >
-        <Field label="Boîte IONOS à lire dans l'app" htmlFor="mb-user" className="flex-1 min-w-0">
-          <input id="mb-user" className={inputCls} maxLength={254} value={user} onChange={(e) => setUser(e.target.value)} placeholder="*@mondomaine.fr" autoComplete="off" spellCheck={false} />
-        </Field>
-        <Field label="Mot de passe de la boîte (gardé chiffré)" htmlFor="mb-pass" className="flex-1 min-w-0">
-          <input id="mb-pass" type="password" className={inputCls} maxLength={256} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="off" />
-        </Field>
-        <Button type="submit" size="lg" icon={Plug} loading={busy === 'connect'} disabled={!user.trim() || !password}>
-          Connecter
-        </Button>
-      </form>
-      {state.hiddenSenders.length > 0 && (
-        <div className="mt-3 flex flex-wrap items-center gap-2 text-[12px] text-t2">
-          Expéditeurs masqués :
-          {state.hiddenSenders.map((s) => (
-            <button key={s} type="button" title={`Ne plus masquer ${s}`} className="rounded-md bg-white/6 px-2 py-1 hover:text-t1" onClick={() => void run(api.hideSender(s, false), `${s} de nouveau visible`)}>
-              {s} ×
-            </button>
-          ))}
+    <button
+      type="button"
+      aria-current={active ? 'true' : undefined}
+      title={title}
+      onClick={onClick}
+      className={cx('w-full h-9 px-2 rounded-[9px] flex items-center gap-2.5 text-left text-[13px] transition-colors', active ? 'bg-white/8 text-t1' : 'text-t2 hover:bg-white/4 hover:text-t1')}
+    >
+      {children}
+      <span className={cx('min-w-0 flex-1 truncate', unread > 0 && 'font-semibold text-t1')}>{label}</span>
+      {unread > 0 && (
+        <span className="shrink-0 text-[12px] font-semibold text-brand tnum" aria-label={`${unread} non lus`}>
+          {unread}
+        </span>
+      )}
+    </button>
+  )
+}
+
+/** Adresse choisie : la copier, la relier à un profil, la retirer de la liste. */
+function AddressBar({ a, state, onOpenSheet }: { a: Address; state: AppState; onOpenSheet: (id: string) => void }) {
+  const { mailId, profile } = a
+  return (
+    <header className="h-16 shrink-0 pl-5 pr-3 flex items-center gap-3 border-b border-white/7">
+      <Tile a={a} className="size-9 rounded-[10px] text-[12px]" />
+      <div className="min-w-0 flex-1">
+        <h2 className="text-[15px] font-semibold truncate select-text" title={a.email}>{a.email}</h2>
+        {mailId ? (
+          <input
+            aria-label="Note"
+            className="block w-full bg-transparent text-[12px] text-t2 placeholder:text-t3 outline-none border-b border-transparent focus:border-white/25"
+            maxLength={120}
+            defaultValue={a.note}
+            placeholder="Ajouter une note"
+            onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+            onBlur={(e) => {
+              if (e.target.value.trim() !== (a.note ?? '')) void run(api.updateMail(mailId, { note: e.target.value }))
+            }}
+          />
+        ) : (
+          <p className="text-[12px] text-t2 truncate">Adresse de la fiche de {profile!.name}</p>
+        )}
+      </div>
+      <Button size="sm" icon={Copy} onClick={() => void copyText(a.email, 'Adresse copiée')}>
+        Copier
+      </Button>
+      {mailId && (
+        <div className="relative w-[136px] min-[1200px]:w-[160px] shrink-0">
+          <select
+            aria-label="Profil relié"
+            title="Profil relié : ses liens s'ouvrent dans son Chrome, ses PDF vont dans ses documents"
+            className="h-7 w-full rounded-lg bg-white/5 hover:bg-white/8 pl-2.5 pr-7 text-xs font-medium truncate outline-none focus-visible:ring-2 focus-visible:ring-brand/60"
+            value={profile?.id ?? ''}
+            onChange={(e) => void run(api.updateMail(mailId, { profileId: e.target.value || null }))}
+          >
+            <option value="">Aucun profil</option>
+            {state.profiles.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+          <ChevronDown size={13} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-t3 pointer-events-none" />
         </div>
       )}
-    </div>
+      <div className="shrink-0 flex">
+        {profile && <IconButton icon={IdCard} label={`Fiche de ${profile.name}`} onClick={() => onOpenSheet(profile.id)} />}
+        {mailId && <IconButton icon={Trash2} label="Retirer de la liste" onClick={() => void run(api.deleteMail(mailId).then(() => true), 'Adresse retirée de la liste')} />}
+      </div>
+    </header>
+  )
+}
+
+/** Adresse d'un autre domaine : ses mails se lisent dans son webmail. */
+function Webmail({ a }: { a: Address }) {
+  const [busy, setBusy] = useState(false)
+  const url = webmailOf(domainOf(a))
+  const name = !url ? 'le webmail' : url === GMAIL_URL ? 'Gmail' : 'Outlook'
+  async function open() {
+    setBusy(true)
+    await run(api.openMail(a.mailId ?? a.profile!.id))
+    setBusy(false)
+  }
+  return (
+    <Blank
+      icon={Mail}
+      title={url ? `Cette adresse se lit dans ${name}` : 'Cette adresse se lit dans son webmail'}
+      text={a.profile ? `Il s'ouvre dans le Chrome de « ${a.profile.name} », avec sa connexion.` : "Il s'ouvre dans une fenêtre de l'app, avec la connexion de l'ordinateur."}
+    >
+      <Button variant="brand" icon={ExternalLink} loading={busy} onClick={() => void open()}>
+        Ouvrir {name}
+      </Button>
+    </Blank>
   )
 }

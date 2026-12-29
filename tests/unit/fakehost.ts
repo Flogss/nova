@@ -7,6 +7,7 @@ export function fakeHost(dataDir: string) {
   const picked: string[] = []
   const trashed: string[] = []
   const opened: string[] = []
+  const copied: string[] = []
   const host: Host = {
     dataDir, version: '0.0.0-test',
     seal: (s) => `x:${Buffer.from(s).toString('hex')}`,
@@ -14,10 +15,10 @@ export function fakeHost(dataDir: string) {
     display: () => ({ screen: { width: 1920, height: 1080 }, workArea: { width: 1920, height: 1040 } }),
     pushState: () => {}, pushEvent: (e) => events.push(e), showToast: () => {}, closeToast: () => {},
     saveFile: async () => undefined, openFile: async () => undefined, chooseChrome: async () => undefined,
-    openPath: () => {}, openUrl: () => {}, popupMenu: () => {},
+    copyText: (t) => { copied.push(t) }, openPath: () => {}, openUrl: () => {}, popupMenu: () => {},
     openFiles: async () => picked.splice(0), trashItem: async (p) => { trashed.push(p) },
     openSheetWindow: (id) => { opened.push(`sheet:${id}`) }, openMailWindow: (id, _title, url) => { opened.push(`mail:${id}:${url}`) },
     resolveMx: async (d) => { if (d === 'maboite.example') return ['mx00.ionos.fr']; throw new Error('ENOTFOUND') },
   }
-  return { host, events, picked, trashed, opened }
+  return { host, events, picked, trashed, opened, copied }
 }

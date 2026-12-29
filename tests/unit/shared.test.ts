@@ -3,6 +3,7 @@ import { computeScore, scoreLevel, type ScoreProxy } from '../../src/shared/scor
 import { resolveSite, normalizeDomain } from '../../src/shared/presets'
 import { parseProxyLine, parseProxyList } from '../../src/shared/proxyparse'
 import { ageOn, colorForIndex, detectCarrier, initialsOf, newMails, parseTrackingNumbers, proxyLabel, proxyMeta, proxyLocation, trackingUrl } from '../../src/shared/derive'
+import { fmtListDate } from '../../src/shared/format'
 import { IdentityInputZ, MailInputZ } from '../../src/shared/schemas'
 import { computeDashboard } from '../../src/shared/stats'
 import { applyProfilePatch, autoSettings, expectedChecks, makeProfile, pickWindow, tetherSource } from '../../src/shared/profile'
@@ -238,4 +239,10 @@ describe('liste de mails', () => {
     expect(MailInputZ.parse({ emails: 'a', domain: ' @X.Example ' }).domain).toBe('x.example')
     expect(MailInputZ.safeParse({ emails: 'a', domain: 'x' }).success).toBe(false)
   })
+})
+
+it('date courte des listes', () => {
+  const now = new Date(2026, 11, 29, 15, 0)
+  const at = (...a: [number, number, number, number, number]) => fmtListDate(new Date(...a).toISOString(), now)
+  expect([at(2026, 11, 29, 9, 5), at(2026, 11, 28, 23, 59), at(2026, 11, 26, 8, 0), at(2026, 11, 12, 8, 0), at(2025, 11, 12, 8, 0)]).toEqual(['09:05', 'hier', 'sam', '12 déc.', '12/12/2025'])
 })
