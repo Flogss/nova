@@ -30,6 +30,12 @@ export type Parcel = z.infer<typeof S.ParcelZ>
 export type ParcelInput = z.infer<typeof S.ParcelInputZ>
 export type MailAccount = z.infer<typeof S.MailAccountZ>
 export type MailInput = z.infer<typeof S.MailInputZ>
+export type Mailbox = z.infer<typeof S.MailboxZ>
+export type MailboxInput = z.infer<typeof S.MailboxInputZ>
+export type MailRef = z.infer<typeof S.MailRefZ>
+export type MailAction = z.infer<typeof S.MailActionZ>
+export interface MailMessage extends MailRef { from: string; fromName?: string; to: string[]; subject: string; date: string; seen: boolean; spam: boolean; pdf: boolean }
+export interface MailContent { html?: string; text?: string; attachments: string[] }
 
 /** Fichier du dossier « documents » d'un profil. */
 export interface ProfileDocument { name: string; size: number; addedAt: string }
@@ -54,6 +60,9 @@ export interface AppState {
   running: string[]
   parcels: Parcel[]
   mails: MailAccount[]
+  /** Boîtes connectées, sans leur mot de passe. */
+  mailboxes: { user: string; domain: string; autoPdf: boolean }[]
+  hiddenSenders: string[]
   engine: EngineInfo
   /** Contrôles après lancement en cours/terminés, par profil lancé (toast natif). */
   leaks: Record<string, LiveLeak>
@@ -167,4 +176,16 @@ export interface Api {
   deleteMail(id: string): Promise<void>
   /** `id` : mail de la liste, ou profil (mail de sa fiche). Domaine IONOS : fenêtre commune au domaine ; sinon profil relié, ou fenêtre à part. */
   openMail(id: string): Promise<void>
+  /** Vérifie la connexion IMAP puis garde le mot de passe chiffré. */
+  connectMailbox(input: MailboxInput): Promise<void>
+  disconnectMailbox(domain: string): Promise<void>
+  setAutoPdf(domain: string, on: boolean): Promise<void>
+  /** Derniers mails du domaine, ou d'une seule adresse ; sans les expéditeurs masqués. */
+  listMessages(domain: string, address?: string): Promise<MailMessage[]>
+  readMessage(domain: string, ref: MailRef): Promise<MailContent>
+  /** Action groupée ; renvoie le nombre de mails traités, ou de PDF enregistrés. */
+  mailAction(domain: string, action: MailAction, refs: MailRef[]): Promise<number>
+  hideSender(address: string, hidden: boolean): Promise<void>
+  /** Dossier des PDF reçus par les adresses sans profil. */
+  openMailPdfFolder(): Promise<void>
 }

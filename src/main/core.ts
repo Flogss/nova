@@ -4,7 +4,7 @@ import { basename, extname, join } from 'node:path'
 import { fetch } from 'undici'
 import type { BrowserContext, Page } from 'patchright'
 import type {
-  Api, AppEvent, AppState, EngineInfo, FixAction, Group, LaunchCheck, Manifest, Profile, Proxy, ProxyInput, ProxyTestResult, ProxyType,
+  Api, AppEvent, AppState, EngineInfo, FixAction, Group, LaunchCheck, Mailbox, Manifest, Profile, Proxy, ProxyInput, ProxyTestResult, ProxyType,
   ProfileDocument, PublicProxy, Session, Size,
 } from '../shared/types'
 import { APP_NAME, FILE_EXT } from '../shared/brand'
@@ -21,6 +21,7 @@ import { computeDashboard } from '../shared/stats'
 import { detectChrome } from './engine/chrome'
 import { evaluateLeaks, probePage } from './engine/checks'
 import { minimizeWindow, openContext } from './engine/launcher'
+import { IONOS_IMAP, collectNewPdfs, collectPdfs, listMessages, markSeen, readMessage, trash, withImap, type ImapServer, type Pdf } from './mail/imap'
 import { networkSignature, onIphoneHotspot } from './proxy/network'
 import { openRelay, type Relay, type Upstream } from './proxy/relay'
 import { runProxyTest } from './proxy/tester'
@@ -57,12 +58,18 @@ export interface Host {
   openMailWindow(key: string, title: string, url: string): void
   /** Serveurs mail d'un domaine. */
   resolveMx(domain: string): Promise<string[]>
+  /** Serveur IMAP de remplacement (tests). */
+  imapServer?: ImapServer
   openPath(path: string): void
   openUrl(url: string): void
   popupMenu(items: MenuItem[]): void
 }
 
-export type Core = Omit<Api, 'onState' | 'onEvent'> & { shutdown(): Promise<void> }
+export type Core = Omit<Api, 'onState' | 'onEvent'> & {
+  shutdown(): Promise<void>
+  /** Passage des PDF automatiques (toutes les 5 min ; appelé à la main dans les tests). */
+  checkNewPdfs(): Promise<void>
+}
 
 type Kind = 'manual' | 'warmup' | 'generation' | 'transfer'
 interface Runtime { kind: Kind; index: number; ctx?: BrowserContext; relay?: Relay; abort?: AbortController; done?: Promise<void>; timer?: NodeJS.Timeout; checked?: Promise<boolean> }
@@ -127,10 +134,12 @@ export function createCore(host: Host): Core {
     return { ...rest, hasPassword: !!passwordEnc, assignedProfileId: owner(x.id)?.id }
   }
   const scoreOf = (p: Profile) => computeScore(p, sourceOf(p), { seedUnique: seedUnique(p), installedMajor: engine.major })
+  const domainOf = (email: string) => email.split('@')[1].toLowerCase()
   function snapshot(): AppState {
     for (const p of db.profiles) p.score = scoreOf(p).total
     return structuredClone({
       profiles: db.profiles, proxies: db.proxies.map(pub), groups: db.groups, settings: db.settings, running: running(), engine, parcels: db.parcels, mails: db.mails,
+      mailboxes: db.mailboxes.map((b) => ({ user: b.user, domain: domainOf(b.user), autoPdf: b.autoPdf })), hiddenSenders: db.hiddenSenders,
       leaks, dataDir: host.dataDir, version: host.version,
     })
   }
@@ -337,20 +346,70 @@ export function createCore(host: Host): Core {
       .sort((a, b) => b.addedAt.localeCompare(a.addedAt))
   }
   /** « facture.pdf », puis « facture (2).pdf »… : on n'écrase jamais un document. */
-  function freeName(id: string, name: string) {
+  function freeName(dir: string, name: string) {
     const clean = name.replace(/^\.+/, '') || 'document'
     const ext = extname(clean)
     let n = clean
-    for (let i = 2; existsSync(join(docsDir(id), n)); i++) n = `${clean.slice(0, clean.length - ext.length)} (${i})${ext}`
+    for (let i = 2; existsSync(join(dir, n)); i++) n = `${clean.slice(0, clean.length - ext.length)} (${i})${ext}`
     return n
   }
-  function writeDoc(id: string, name: string, write: (dest: string) => void) {
-    mkdirSync(docsDir(id), { recursive: true })
-    const dest = join(docsDir(id), freeName(id, name))
+  const writeDoc = (id: string, name: string, write: (dest: string) => void) => writeIn(docsDir(id), name, write)
+  function writeIn(dir: string, name: string, write: (dest: string) => void) {
+    mkdirSync(dir, { recursive: true })
+    const dest = join(dir, freeName(dir, name))
     write(dest)
     const now = new Date()
     utimesSync(dest, now, now) // date d'ajout, pas celle du fichier d'origine
   }
+
+  // ---------- Boîtes IMAP ----------
+  const mailPdfDir = join(host.dataDir, 'mail-pdf')
+  function mailbox(domain: string) {
+    const b = db.mailboxes.find((x) => domainOf(x.user) === domain)
+    if (!b) throw new Error('Boîte mail non connectée')
+    return b
+  }
+  function login(b: Mailbox) {
+    const pass = host.unseal(b.passwordEnc)
+    if (!pass) throw new Error(`Mot de passe de ${b.user} illisible : reconnectez la boîte`)
+    return { ...(host.imapServer ?? IONOS_IMAP), user: b.user, pass }
+  }
+  /** PDF rangés dans les documents du profil destinataire, sinon dans mail-pdf/<adresse>. */
+  function savePdfs(b: Mailbox, to: string[], pdfs: Pdf[]) {
+    const mine = to.filter((a) => domainOf(a) === domainOf(b.user))
+    const owner = db.profiles.find((p) => mine.includes(p.identity?.email?.toLowerCase() ?? ''))?.id ?? db.mails.find((m) => m.profileId && mine.includes(m.email.toLowerCase()))?.profileId
+    const dir = owner ? docsDir(owner) : join(mailPdfDir, (mine[0] ?? 'autres').replace(/[^a-z0-9@._+-]/g, '_'))
+    for (const f of pdfs) {
+      const name = f.name.replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').replace(/\.pdf$/i, '').slice(0, 100) + '.pdf'
+      writeIn(dir, name, (dest) => writeFileSync(dest, f.data, { flag: 'wx' }))
+    }
+  }
+  let checkingPdf = false
+  async function checkNewPdfs() {
+    if (checkingPdf) return
+    checkingPdf = true
+    try {
+      for (const b of db.mailboxes.filter((x) => x.autoPdf)) {
+        let n = 0
+        // Panne réseau : on réessaie au prochain passage, le repère n'a pas avancé.
+        await withImap(login(b), (c) =>
+          collectNewPdfs(c, b.cursor, (to, from, pdfs) => {
+            if (!b.autoPdf || db.hiddenSenders.includes(from)) return
+            savePdfs(b, to, pdfs)
+            n += pdfs.length
+          }, (cur) => {
+            b.cursor = cur
+            saver.schedule()
+          }),
+        ).catch((e: Error) => console.warn(`PDF automatiques (${domainOf(b.user)}) : ${e.message}`))
+        if (n) toast('success', `${n} PDF ${n > 1 ? 'enregistrés' : 'enregistré'} depuis ${domainOf(b.user)}`)
+      }
+    } finally {
+      checkingPdf = false
+    }
+  }
+  const pdfTimer = setInterval(() => void checkNewPdfs(), 5 * 60_000)
+  const pdfFirst = setTimeout(() => void checkNewPdfs(), 10_000)
 
   function track(p: Profile, ctx: BrowserContext) {
     const watch = (page: Page) =>
@@ -935,7 +994,57 @@ export function createCore(host: Host): Core {
       host.openMailWindow(m!.id, email, url)
     },
 
+    async connectMailbox({ user, password }) {
+      const domain = domainOf(user)
+      const old = db.mailboxes.find((x) => domainOf(x.user) === domain)
+      const b: Mailbox = { user, passwordEnc: host.seal(password), autoPdf: old?.autoPdf ?? false, cursor: old?.user === user ? old.cursor : undefined }
+      await withImap(login(b), async () => {})
+      db.mailboxes = [...db.mailboxes.filter((x) => domainOf(x.user) !== domain), b]
+      push()
+    },
+    async disconnectMailbox(domain) {
+      db.mailboxes = db.mailboxes.filter((x) => domainOf(x.user) !== domain)
+      push()
+    },
+    async setAutoPdf(domain, on) {
+      const b = mailbox(domain)
+      // Repère posé à l'activation : seuls les mails suivants comptent.
+      if (on && !b.autoPdf) await withImap(login(b), (c) => collectNewPdfs(c, undefined, () => {}, (cur) => { b.cursor = cur }))
+      b.autoPdf = on
+      push()
+    },
+    async listMessages(domain, address) {
+      const all = await withImap(login(mailbox(domain)), (c) => listMessages(c, address))
+      return all.filter((m) => !db.hiddenSenders.includes(m.from)).slice(0, 200)
+    },
+    readMessage: async (domain, ref) => withImap(login(mailbox(domain)), (c) => readMessage(c, ref)),
+    async mailAction(domain, action, refs) {
+      const b = mailbox(domain)
+      let n = refs.length
+      await withImap(login(b), async (c) => {
+        if (action === 'seen') return markSeen(c, refs)
+        if (action === 'trash') return trash(c, refs)
+        n = 0
+        await collectPdfs(c, refs, (to, _from, pdfs) => {
+          savePdfs(b, to, pdfs)
+          n += pdfs.length
+        })
+      })
+      return n
+    },
+    async hideSender(address, hidden) {
+      db.hiddenSenders = [...db.hiddenSenders.filter((x) => x !== address), ...(hidden ? [address] : [])]
+      push()
+    },
+    async openMailPdfFolder() {
+      mkdirSync(mailPdfDir, { recursive: true })
+      host.openPath(mailPdfDir)
+    },
+
+    checkNewPdfs,
     async shutdown() {
+      clearInterval(pdfTimer)
+      clearTimeout(pdfFirst)
       stopScheduler()
       for (const rt of runtimes.values()) rt.abort?.abort()
       await Promise.race([Promise.all([...runtimes.values()].map((rt) => rt.ctx?.close().catch(() => {}))), sleep(5000)])

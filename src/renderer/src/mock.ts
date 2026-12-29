@@ -1,7 +1,7 @@
 // API simulée du mode démo web (`npm run dev:web`). Jamais incluse dans le build Electron (__WEB_DEMO__ = false).
 // Elle implémente exactement l'interface Api en mémoire, avec les données et le rythme de la vidéo (PROMPT.md §7.13, §20.2).
 import type {
-  Api, AppEvent, AppState, CardColor, CountryCode, EngineInfo, Group, Identity, LaunchCheck, LiveLeak, MailAccount, Parcel, Profile, ProfileDocument,
+  Api, AppEvent, AppState, CardColor, CountryCode, EngineInfo, Group, Identity, LaunchCheck, LiveLeak, MailAccount, MailMessage, MailRef, Parcel, Profile, ProfileDocument,
   Proxy, ProxyInput, ProxyMode, ProxyTestResult, ProxyTestStep, ProxyType, PublicProxy, Session, Settings,
 } from '../../shared/types'
 import { DEFAULT_SETTINGS, DNSBL_ZONES } from '../../shared/constants'
@@ -144,6 +144,14 @@ export function createMockApi(): Api {
     { id: 'pc-2', carrier: 'dhl', number: '1234567890', profileId: 'bf', note: 'Retour', createdAt: new Date(now - 3 * HOUR).toISOString() },
   ]
   const mails: MailAccount[] = [{ id: 'ml-1', email: 'contact.demo@outlook.example', note: 'Boîte commune', createdAt: new Date(now - 2 * DAY).toISOString() }]
+  const mailboxes: AppState['mailboxes'] = [{ user: '*@domaine.example', domain: 'domaine.example', autoPdf: false }]
+  const hiddenSenders: string[] = []
+  let inbox: MailMessage[] = Array.from({ length: 14 }, (_, i) => ({
+    folder: 'INBOX', uid: i + 1, spam: i === 4, seen: i > 3, pdf: i % 3 === 0,
+    from: i % 2 ? 'boutique@shop.example' : 'pub@news.example', fromName: i % 2 ? 'Boutique' : 'Actualités',
+    to: [i % 2 ? 'arthur.dupont@domaine.example' : 'carotte22@domaine.example'], subject: i % 3 ? `Votre commande n° ${100 + i}` : `Facture ${100 + i}`, date: new Date(now - i * HOUR).toISOString(),
+  }))
+  const inRefs = (refs: MailRef[]) => (m: MailMessage) => refs.some((r) => r.uid === m.uid && r.folder === m.folder)
   // Partage de connexion simulé : toujours une IP mobile (Orange, Paris).
   let lastTether: ProxyTestResult | undefined
   const phoneResult = () => testResult('mobile', 'Paris', 'FR', randIp(), 40 + Math.floor(Math.random() * 60), false)
@@ -193,7 +201,7 @@ export function createMockApi(): Api {
   function snapshot(): AppState {
     for (const p of profiles) p.score = scoreOf(p)
     return structuredClone({
-      profiles, proxies: proxies.map(pub), groups, settings, running, parcels, mails, engine,
+      profiles, proxies: proxies.map(pub), groups, settings, running, parcels, mails, mailboxes, hiddenSenders, engine,
       leaks, dataDir: 'C:\\Users\\demo\\AppData\\Roaming\\Feur AntiDetect', version: '1.0.0',
     })
   }
@@ -635,6 +643,46 @@ export function createMockApi(): Api {
       const i = mails.findIndex((x) => x.id === id)
       if (i >= 0) mails.splice(i, 1)
       push()
+    },
+    async connectMailbox({ user }) {
+      const domain = user.trim().toLowerCase().split('@')[1]
+      if (!domain) throw new Error('Adresse mail invalide')
+      await api.disconnectMailbox(domain)
+      mailboxes.push({ user: user.trim(), domain, autoPdf: false })
+      push()
+    },
+    async disconnectMailbox(domain) {
+      const i = mailboxes.findIndex((b) => b.domain === domain)
+      if (i >= 0) mailboxes.splice(i, 1)
+      push()
+    },
+    async setAutoPdf(domain, on) {
+      for (const b of mailboxes) if (b.domain === domain) b.autoPdf = on
+      push()
+    },
+    listMessages: async (domain, address) =>
+      structuredClone(inbox.filter((m) => m.to[0].endsWith(`@${domain}`) && (!address || m.to.includes(address.toLowerCase())) && !hiddenSenders.includes(m.from))),
+    async readMessage(_domain, ref) {
+      const m = inbox.find(inRefs([ref]))
+      if (!m) throw new Error('Mail introuvable')
+      m.seen = true
+      return { html: `<h2>${m.subject}</h2><p>Bonjour, <a href="https://example.com/">voir la commande</a>.</p>`, attachments: m.pdf ? ['facture.pdf'] : [] }
+    },
+    async mailAction(_domain, action, refs) {
+      const hit = inbox.filter(inRefs(refs))
+      if (action === 'pdf') return hit.filter((m) => m.pdf).length
+      if (action === 'seen') for (const m of hit) m.seen = true
+      else inbox = inbox.filter((m) => !hit.includes(m))
+      return hit.length
+    },
+    async hideSender(address, hidden) {
+      const i = hiddenSenders.indexOf(address)
+      if (hidden && i < 0) hiddenSenders.push(address)
+      if (!hidden && i >= 0) hiddenSenders.splice(i, 1)
+      push()
+    },
+    async openMailPdfFolder() {
+      toast('info', "Ouverture du dossier : disponible dans l'application de bureau")
     },
     async openMail(id) {
       const m = mails.find((x) => x.id === id)

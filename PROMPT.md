@@ -1214,6 +1214,10 @@ Tout est vert → lancement (§8.5), puis contrôles après lancement (§8.7) et
 - Sans profil : `openMailWindow` ouvre une fenêtre de l'app avec la session persistante `persist:mail-<id>` (une par boîte), sans preload (pas d'accès à l'API), permissions refusées, UA de Chrome ordinaire (ni « Electron » ni nom d'app), pages et fenêtres https uniquement. Elle passe par la connexion de l'ordinateur, sans proxy.
 - Suppression d'un profil : ses boîtes restent, déliées. La connexion au compte se fait à la main, une fois. Pas de lecture des mails par l'application.
 
+- **Boîte IONOS** (`src/main/mail/imap.ts`, `db.mailboxes`, une par domaine) : `connectMailbox` vérifie la connexion IMAP (`imap.ionos.fr:993`) puis garde le mot de passe chiffré (`passwordEnc`, jamais envoyé au renderer). `listMessages` lit réception et spam, avec filtre exact sur l'adresse. `mailAction` agit sur plusieurs mails : lus, corbeille (jamais de suppression définitive), PDF.
+- **PDF automatiques** : toutes les 5 min, seulement les mails arrivés après l'activation (`cursor` : UIDVALIDITY + dernier UID). Rangés dans les documents du profil destinataire, sinon `mail-pdf/<adresse>`. Expéditeurs masqués (`db.hiddenSenders`) et spam ignorés.
+- **Affichage** : iframe `sandbox="allow-same-origin"` sans script, images distantes bloquées par la CSP ; un lien https s'ouvre dans le Chrome du profil destinataire, sinon dans le navigateur par défaut.
+
 ### 21.3 Onglet Suivi
 - Numéros collés (lignes, virgules, espaces) : `parseTrackingNumbers` (8 à 35 caractères, au moins un chiffre, sans doublon ; une ligne « 1Z 999 AA1 … » compte pour un seul numéro UPS).
 - Transporteur : « Auto » (`1Z` + 16 caractères = UPS, sinon DHL), DHL ou UPS. Profil et note facultatifs. Un numéro déjà suivi est ignoré.

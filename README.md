@@ -12,6 +12,7 @@ Navigateur multi-profils pour un usage personnel. Chaque profil a son propre dos
 - **Partage de connexion** : un profil peut se passer de proxy et sortir par le partage de connexion du téléphone. Il ne se lance que sur une IP mobile et ses connexions sont bloquées si l'ordinateur change de réseau.
 - **Fiche et documents** : nom, prénom, date de naissance (âge calculé), lieu de naissance, adresse, mail, téléphone, et les documents (PDF, images…) de chaque profil. Boutons « Copier » ; la fiche peut rester ouverte dans sa propre fenêtre, au premier plan.
 - **Mail** : les boîtes Outlook des fiches s'ouvrent dans le Chrome de leur profil, avec son proxy et son empreinte. Une boîte peut aussi être ajoutée sans profil : elle s'ouvre dans une fenêtre de l'app, avec sa propre session. On peut coller une liste de noms et un domaine à soi (`arthur.dupont, carotte22` + `mondomaine.fr`) : chez IONOS, toutes les adresses du domaine s'ouvrent dans une même fenêtre.
+- **Boîte de réception** : la boîte attrape-tout `*@mondomaine.fr` (IONOS) se lit dans l'app, par adresse ou toutes ensemble. Sélection multiple (lus, corbeille, PDF), expéditeurs masqués, PDF des nouveaux mails enregistrés tout seuls (documents du profil, sinon `mail-pdf/`).
 - **Suivi** : numéros DHL et UPS collés depuis les mails, un clic ouvre la page de suivi du transporteur.
 - **Tableau de bord** : profils, profils lancés, score moyen, cookies, activité des derniers jours et profils récents.
 
@@ -94,8 +95,9 @@ Score de fraude : créez un compte gratuit sur ipqualityscore.com, puis collez l
 - Sur Mac, la langue des workers reste celle du système.
 - Le transfert de profil emporte cookies, historique, favoris et Local Storage, pas IndexedDB.
 - Le réchauffement ne tourne que lorsque l'application est ouverte.
+- Boîte de réception : lecture et tri seulement, pas d'envoi. Les PDF automatiques demandent que l'app soit ouverte (passage toutes les 5 minutes, spam ignoré).
 - Mail : ajouter une adresse à la liste ne crée pas de boîte. Sur un domaine à soi, il faut créer chez l'hébergeur l'adresse attrape-tout `*@mondomaine.fr`, qui reçoit tout.
-- Mail : la connexion à la boîte se fait à la main dans le profil (une fois) ; les mails ne sont pas lus par l'application. Une boîte sans profil utilise la connexion de l'ordinateur, sans proxy.
+- Mail : la connexion à la boîte se fait à la main dans le profil (une fois) ; hors boîte IONOS connectée, les mails ne sont pas lus par l'application. Une boîte sans profil utilise la connexion de l'ordinateur, sans proxy.
 - Partage de connexion : l'IP mobile est reconnue par le service de géolocalisation (drapeau « mobile ») ou par l'adresse du partage d'un iPhone (172.20.10.x, seul réseau actif). Un opérateur non reconnu comme mobile, sur un téléphone Android, empêche le lancement. Un seul profil à la fois sur le téléphone.
 - Suivi : pas de statut de livraison dans l'application, le lien ouvre la page du transporteur.
 

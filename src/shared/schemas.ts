@@ -151,6 +151,15 @@ export const MailAccountZ = z.object({
   createdAt: z.string(),
 })
 
+/** Boîte IONOS lue par l'app (en général l'attrape-tout `*@domaine`). Une par domaine. */
+export const MailboxZ = z.object({
+  user: z.string(),
+  passwordEnc: z.string(),
+  /** Enregistre tout seul les PDF des nouveaux mails. */
+  autoPdf: z.boolean(),
+  cursor: z.object({ uidValidity: z.string(), lastUid: z.number() }).optional(),
+})
+
 export const SettingsZ = z.object({
   chromePath: z.string().optional(),
   noiseDefault: z.boolean(),
@@ -176,6 +185,8 @@ export const DbFileZ = z.object({
   // Ajouté après la v1 : les bases plus anciennes n'ont pas ce champ.
   parcels: z.array(ParcelZ).default([]),
   mails: z.array(MailAccountZ).default([]),
+  mailboxes: z.array(MailboxZ).default([]),
+  hiddenSenders: z.array(z.string()).default([]),
 })
 
 // ---------- Entrées IPC (frontière de confiance renderer → main) ----------
@@ -250,6 +261,14 @@ export const MailInputZ = z.object({
   profileId: z.string().optional(),
   note: z.string().trim().max(120).optional(),
 })
+
+const Address = z.string().trim().toLowerCase().max(254).refine(isEmail, 'Adresse mail invalide')
+export const MailboxInputZ = z.object({ user: Address, password: z.string().min(1).max(256) })
+export const MailDomainZ = z.string().min(1).max(253)
+export const MailAddressZ = Address
+export const MailRefZ = z.object({ folder: z.string().min(1).max(200), uid: z.number().int().positive() })
+export const MailRefsZ = z.array(MailRefZ).min(1).max(400)
+export const MailActionZ = z.enum(['seen', 'trash', 'pdf'])
 
 export const DocNameZ = z.string().min(1).max(255).refine((n) => !/[\\/]/.test(n) && !n.startsWith('.'), 'Nom de document invalide')
 

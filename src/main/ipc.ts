@@ -56,6 +56,14 @@ export const ARGS = {
   addMails: z.tuple([S.MailInputZ]),
   deleteMail: z.tuple([id]),
   openMail: z.tuple([id]),
+  connectMailbox: z.tuple([S.MailboxInputZ]),
+  disconnectMailbox: z.tuple([S.MailDomainZ]),
+  setAutoPdf: z.tuple([S.MailDomainZ, z.boolean()]),
+  listMessages: z.tuple([S.MailDomainZ, S.MailAddressZ.optional()]),
+  readMessage: z.tuple([S.MailDomainZ, S.MailRefZ]),
+  mailAction: z.tuple([S.MailDomainZ, S.MailActionZ, S.MailRefsZ]),
+  hideSender: z.tuple([S.MailAddressZ, z.boolean()]),
+  openMailPdfFolder: z.tuple([]),
 } satisfies { [K in ApiMethod]: z.ZodType<Parameters<Api[K]>> }
 
 export type IpcResult = { ok: true; data: unknown } | { ok: false; error: { code: string; message: string } }

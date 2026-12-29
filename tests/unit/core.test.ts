@@ -2,29 +2,9 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { createCore, type Host } from '../../src/main/core'
-import type { AppEvent } from '../../src/shared/types'
+import { createCore } from '../../src/main/core'
+import { fakeHost } from './fakehost'
 
-// Hôte factice : pas d'Electron, « chiffrement » réversible visible pour vérifier qu'il ne fuit pas.
-function fakeHost(dataDir: string) {
-  const events: AppEvent[] = []
-  const picked: string[] = []
-  const trashed: string[] = []
-  const opened: string[] = []
-  const host: Host = {
-    dataDir, version: '0.0.0-test',
-    seal: (s) => `x:${Buffer.from(s).toString('hex')}`,
-    unseal: (s) => (s ? Buffer.from(s.slice(2), 'hex').toString() : undefined),
-    display: () => ({ screen: { width: 1920, height: 1080 }, workArea: { width: 1920, height: 1040 } }),
-    pushState: () => {}, pushEvent: (e) => events.push(e), showToast: () => {}, closeToast: () => {},
-    saveFile: async () => undefined, openFile: async () => undefined, chooseChrome: async () => undefined,
-    openPath: () => {}, openUrl: () => {}, popupMenu: () => {},
-    openFiles: async () => picked.splice(0), trashItem: async (p) => { trashed.push(p) },
-    openSheetWindow: (id) => { opened.push(`sheet:${id}`) }, openMailWindow: (id, _title, url) => { opened.push(`mail:${id}:${url}`) },
-    resolveMx: async (d) => { if (d === 'maboite.example') return ['mx00.ionos.fr']; throw new Error('ENOTFOUND') },
-  }
-  return { host, events, picked, trashed, opened }
-}
 const proxyInput = { protocol: 'http' as const, host: '203.0.113.9', port: 8080, username: 'u', password: 'motdepasse-secret', type: 'residential' as const, mode: 'static' as const }
 const cookies = { target: 100, generateOnCreate: false }
 

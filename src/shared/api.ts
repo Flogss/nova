@@ -11,6 +11,7 @@ export const API_METHODS = [
   'redetectChrome', 'chooseChromePath', 'openDataFolder', 'openExternal', 'getDashboard', 'showProfileMenu',
   'listDocuments', 'addDocuments', 'openDocument', 'trashDocument', 'openDocumentsFolder', 'openInProfile', 'addParcels', 'deleteParcel',
   'testConnection', 'openSheetWindow', 'addMails', 'deleteMail', 'openMail',
+  'connectMailbox', 'disconnectMailbox', 'setAutoPdf', 'listMessages', 'readMessage', 'mailAction', 'hideSender', 'openMailPdfFolder',
 ] as const satisfies readonly Invokable[]
 
 export type ApiMethod = (typeof API_METHODS)[number]
