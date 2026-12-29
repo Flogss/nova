@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { ChevronDown, Copy, ExternalLink, IdCard, Inbox, Mail, Plus, Settings2, Trash2 } from 'lucide-react'
 import type { AppState } from '../../../shared/types'
 import { GMAIL_URL } from '../../../shared/constants'
@@ -23,6 +23,8 @@ export function MailView({ state, onOpenSheet, onConfirm }: { state: AppState; o
   const box = state.mailboxes.find((b) => b.domain === domain)
   const connected = state.mailboxes.filter((b) => !b.pending).map((b) => b.domain)
   const ready = connected.includes(domain)
+  const wasReady = useRef('') // domaine déjà connecté ici : une fois déconnecté, sa boîte existe toujours chez IONOS
+  if (ready) wasReady.current = domain
 
   const byId = new Map(state.profiles.map((p) => [p.id, p]))
   const addresses: Address[] = [
@@ -111,7 +113,7 @@ export function MailView({ state, onOpenSheet, onConfirm }: { state: AppState; o
           ) : ready ? (
             <Messages key={`${domain} ${address}`} domain={domain} address={address} addresses={addresses} inbox={inbox} />
           ) : (
-            <MailSetup key={domain} domain={domain} pending={!!box?.pending} />
+            <MailSetup key={domain} domain={domain} pending={!!box?.pending} created={wasReady.current === domain} />
           )}
         </section>
       </div>

@@ -9,12 +9,12 @@ const IONOS_MAIL_URL = 'https://my.ionos.fr/email/'
 
 /**
  * Première connexion d'un domaine. IONOS n'a pas d'API pour créer une boîte : l'utilisateur la crée une fois, avec les valeurs données ici.
- * `pending` : le mot de passe est créé, la boîte pas encore vérifiée.
+ * `pending` : le mot de passe est créé, la boîte pas encore vérifiée. `created` : la boîte vient d'être déconnectée, il ne manque que son mot de passe.
  */
-export function MailSetup({ domain, pending }: { domain: string; pending: boolean }) {
+export function MailSetup({ domain, pending, created }: { domain: string; pending: boolean; created: boolean }) {
   const [opened, setOpened] = useState(false)
   const [changing, setChanging] = useState(false)
-  const [existing, setExisting] = useState(false)
+  const [existing, setExisting] = useState(created)
   const [user, setUser] = useState(`*@${domain}`)
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
