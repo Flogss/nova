@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
-import { Check, Copy, FileText, FolderOpen, IdCard, Loader2, Paperclip, PictureInPicture2, Trash2 } from 'lucide-react'
+import { Check, Copy, Dices, FileText, FolderOpen, IdCard, Loader2, Paperclip, PictureInPicture2, Trash2 } from 'lucide-react'
 import type { AppState, Identity, Profile, ProfileDocument } from '../../../shared/types'
 import { ageOn } from '../../../shared/derive'
 import { fmtDateTime } from '../../../shared/format'
+import { chromeLook } from '../../../shared/profile'
 import { api, run, toast } from '../api'
 import { startStore, useAppState } from '../store'
 import { Button, Field, IconButton, Modal, ModalHeader, Toasts, cx, gradient, inputCls } from '../ui'
@@ -47,8 +48,54 @@ function CopyButton({ field, value }: { field: (typeof FIELDS)[number]; value?: 
   )
 }
 
+/** Réglages tirés au sort à la création du profil : ce que les sites voient de différent d'un profil à l'autre. */
+function Device({ p, running, detached }: { p: Profile; running: boolean; detached?: boolean }) {
+  const { fingerprint: fp, geolocation: geo } = p
+  const look = chromeLook(fp.seed)
+  const rows: [string, string][] = [
+    ['Ordinateur', fp.osLabel],
+    ['Navigateur', `Chrome ${fp.browserMajor || '—'}`],
+    ['Fenêtre', `${fp.window.width} × ${fp.window.height}`],
+    ['Thème', look.dark ? 'Sombre' : 'Clair'],
+    ['Barre de favoris', look.bookmarksBar ? 'Affichée' : 'Masquée'],
+    ['Texte minimum', look.minSize ? `${look.minSize} px` : 'Aucun'],
+    ['Polices', `${look.serif}, ${look.sans}`],
+    ['Police du code', `${look.mono} ${look.monoSize}`],
+    ['Langue', p.locale],
+    ['Fuseau', p.timezone],
+    ['Position', geo ? `${geo.latitude.toFixed(3)} ; ${geo.longitude.toFixed(3)}` : '—'],
+  ]
+  return (
+    <section className="mt-5">
+      <div className="flex items-center justify-between gap-3">
+        <h3 className="text-[13px] font-semibold">Appareil</h3>
+        <Button
+          size="sm"
+          icon={Dices}
+          disabled={running}
+          title={running ? 'Fermez Chrome avant de changer ses réglages' : "Tirer d'autres réglages, appliqués au prochain lancement"}
+          onClick={() => void run(api.regenerateFingerprint(p.id), 'Nouveaux réglages, appliqués au prochain lancement')}
+        >
+          Tirer au sort
+        </Button>
+      </div>
+      <p className="mt-1 text-[11.5px] text-t3">L'ordinateur et Chrome sont les vrais ; le reste est propre à ce profil.</p>
+      <dl className={cx('mt-2 rounded-xl bg-white/3 px-3 py-2 grid gap-x-6', !detached && 'grid-cols-2')}>
+        {rows.map(([label, value]) => (
+          <div key={label} className="h-7 flex items-center justify-between gap-3 min-w-0">
+            <dt className="text-[11.5px] text-t3 shrink-0">{label}</dt>
+            <dd className="text-xs text-t1 tnum truncate" title={value}>
+              {value}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  )
+}
+
 /** Fiche et documents d'un profil : dans la fenêtre modale, ou seule dans sa fenêtre (`detached`). */
-function SheetEditor({ p, detached, onDone }: { p: Profile; detached?: boolean; onDone?: () => void }) {
+function SheetEditor({ p, running, detached, onDone }: { p: Profile; running: boolean; detached?: boolean; onDone?: () => void }) {
   const saved = JSON.stringify(p.identity ?? {})
   const [form, setForm] = useState<Identity>(() => p.identity ?? {})
   const [dirty, setDirty] = useState(false)
@@ -156,6 +203,8 @@ function SheetEditor({ p, detached, onDone }: { p: Profile; detached?: boolean; 
           ))}
         </div>
 
+        <Device p={p} running={running} detached={detached} />
+
         <div className="mt-5 flex items-center justify-between">
           <h3 className="text-[13px] font-semibold">Documents</h3>
           {detached ? (
@@ -226,7 +275,7 @@ export function ProfileSheet({ id, state, onClose }: { id: string | null; state:
   const p = id ? state.profiles.find((x) => x.id === id) : undefined
   return (
     <Modal open={!!p} onClose={onClose} width={620} labelledBy="sheet-title">
-      {p && <SheetEditor key={p.id} p={p} onDone={onClose} />}
+      {p && <SheetEditor key={p.id} p={p} running={state.running.includes(p.id)} onDone={onClose} />}
     </Modal>
   )
 }
@@ -244,7 +293,7 @@ export function SheetWindow({ profileId }: { profileId: string }) {
       {!state ? (
         <Loader2 size={18} className="m-auto animate-spin text-t3" />
       ) : p ? (
-        <SheetEditor key={p.id} p={p} detached />
+        <SheetEditor key={p.id} p={p} running={state.running.includes(p.id)} detached />
       ) : (
         <p className="m-auto text-sm text-t2">Ce profil a été supprimé.</p>
       )}

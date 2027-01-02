@@ -6,7 +6,7 @@ import { ageOn, colorForIndex, detectCarrier, initialsOf, newMails, parseTrackin
 import { fmtListDate } from '../../src/shared/format'
 import { IdentityInputZ, MailInputZ } from '../../src/shared/schemas'
 import { computeDashboard } from '../../src/shared/stats'
-import { applyProfilePatch, autoSettings, expectedChecks, makeProfile, pickWindow, tetherSource } from '../../src/shared/profile'
+import { applyProfilePatch, autoSettings, chromeLook, expectedChecks, makeProfile, pickWindow, tetherSource } from '../../src/shared/profile'
 import { countryName, languagesFor } from '../../src/shared/countries'
 import { mulberry32, uniqueSeed } from '../../src/shared/random'
 import type { Profile, ProxyTestResult, Session } from '../../src/shared/types'
@@ -29,7 +29,7 @@ function fixture(over: Partial<Profile> = {}): Profile {
   return {
     id: 'p1', name: 'Amazon FR 01', initials: 'AF', color: 'orange', targetSite: 'amazon.fr', presetId: 'amazon', proxyId: 'x1',
     country: 'FR', timezone: 'Europe/Paris', locale: 'fr-FR', languages: ['fr-FR', 'fr', 'en-US', 'en'], auto: true,
-    fingerprint: { seed: 42, noise: true, os: 'windows', osLabel: 'Windows 11', browserMajor: 150, window: { width: 1536, height: 864 }, screen: { width: 1920, height: 1080 } },
+    fingerprint: { seed: 42, noise: false, os: 'windows', osLabel: 'Windows 11', browserMajor: 150, window: { width: 1536, height: 864 }, screen: { width: 1920, height: 1080 } },
     cookies: { target: 300, count: 300, generateOnCreate: true },
     warmup: { enabled: true, sessions: 3 },
     visitedDomains: Array.from({ length: 30 }, (_, i) => `site${i}.fr`),
@@ -47,6 +47,13 @@ describe('score de confiance', () => {
     expect(s.criteria.map((c) => c.points)).toEqual([35, 19, 10, 15, 7, 10])
     expect(s.total).toBe(96)
     expect(s.level).toBe('EXCELLENT')
+  })
+
+  it('bruit d’empreinte activé : moins de points, et de quoi le couper', () => {
+    const p = fixture()
+    p.fingerprint.noise = true
+    const c = computeScore(p, parisProxy, { seedUnique: true, installedMajor: 150, now }).criteria.find((x) => x.key === 'fingerprint')
+    expect([c?.points, c?.fix]).toEqual([31, 'disableNoise'])
   })
 
   it('pénalise un profil sans proxy', () => {
@@ -168,7 +175,18 @@ describe('dérivations', () => {
     const rng = mulberry32(1)
     const seeds = new Set(Array.from({ length: 200 }, () => uniqueSeed([], rng)))
     expect(seeds.size).toBe(200)
-    expect(pickWindow(mulberry32(3), { width: 1440, height: 900 }).width).toBeLessThanOrEqual(1440)
+    for (let seed = 1; seed < 300; seed++) {
+      const w = pickWindow(seed, { width: 1470, height: 923 })
+      expect(w.width >= 1100 && w.width <= 1470 && w.height >= 720 && w.height <= 923).toBe(true)
+    }
+    expect(pickWindow(1, { width: 1024, height: 700 })).toEqual({ width: 1024, height: 700 }) // petit écran : plein cadre
+  })
+
+  it('réglages de Chrome : stables pour un profil, différents d’un profil à l’autre', () => {
+    expect(chromeLook(42)).toEqual(chromeLook(42))
+    const looks = Array.from({ length: 200 }, (_, i) => JSON.stringify(chromeLook(i + 1)))
+    expect(new Set(looks).size).toBeGreaterThan(190)
+    expect(looks.join()).not.toMatch(/undefined|null/)
   })
 
   it('crée un profil cohérent', () => {

@@ -20,6 +20,7 @@ import type { Manifest, Profile } from '../../src/shared/types'
 import { BAD_FILE, decryptManifest, encryptManifest, readProfileFiles, writeProfileFiles } from '../../src/main/transfer/transfer'
 import { COUNTRY_CODES } from '../../src/shared/constants'
 import { normalizeDomain } from '../../src/shared/presets'
+import { chromeLook, makeProfile } from '../../src/shared/profile'
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'feur-test-'))
 
@@ -89,21 +90,50 @@ describe('db', () => {
   })
 })
 
+describe('bruit d’empreinte des anciens profils', () => {
+  it('coupé une fois au premier chargement, puis laissé au choix', () => {
+    const file = join(tmp(), 'db.json')
+    const { noiseOff: _, ...old } = emptyDb()
+    const size = { width: 1470, height: 956 }
+    const p = makeProfile({ name: 'Ancien', cookies: { target: 300, generateOnCreate: false } }, { id: 'a', now: new Date(), index: 0, seed: 5, engine: { os: 'macos', osLabel: 'macOS 27', major: 159 }, screen: size, workArea: size, noiseDefault: true })
+    writeFileSync(file, JSON.stringify({ ...old, profiles: [p], settings: { ...old.settings, noiseDefault: true } }))
+    const first = loadDb(file).db
+    expect([first.profiles[0]?.fingerprint.noise, first.settings.noiseDefault]).toEqual([false, false])
+    first.profiles[0]!.fingerprint.noise = true
+    saveDbSync(file, first)
+    expect(loadDb(file).db.profiles[0]?.fingerprint.noise).toBe(true)
+  })
+})
+
 describe('prefs', () => {
   it('fusionne sans écraser les préférences existantes de Chrome', () => {
     const dir = tmp()
-    writePrefs(dir, { name: 'A', languages: ['fr-FR', 'fr'] })
+    const fp = { seed: 1 } as Profile['fingerprint']
+    writePrefs(dir, { name: 'A', languages: ['fr-FR', 'fr'], fingerprint: fp })
     const file = join(dir, 'Default', 'Preferences')
     const chromeWrote = JSON.parse(readFileSync(file, 'utf8'))
     chromeWrote.intl.selected_languages = 'fr-FR'
-    chromeWrote.bookmark_bar = { show_on_all_tabs: true }
+    const bar = !chromeWrote.bookmark_bar.show_on_all_tabs // la personne change ce réglage dans Chrome
+    chromeWrote.bookmark_bar.show_on_all_tabs = bar
     writeFileSync(file, JSON.stringify(chromeWrote))
-    writePrefs(dir, { name: 'B', languages: ['de-DE', 'de', 'en'] })
+    writePrefs(dir, { name: 'B', languages: ['de-DE', 'de', 'en'], fingerprint: fp })
     const p = JSON.parse(readFileSync(file, 'utf8'))
     expect(p.intl).toEqual({ selected_languages: 'fr-FR', accept_languages: 'de-DE,de,en' })
-    expect(p.bookmark_bar).toEqual({ show_on_all_tabs: true })
+    expect(p.bookmark_bar).toEqual({ show_on_all_tabs: bar }) // son choix est gardé
     expect(p.profile).toMatchObject({ name: 'B', exit_type: 'Normal', exited_cleanly: true })
     expect(p.webrtc.ip_handling_policy).toBe('disable_non_proxied_udp')
+  })
+  it('réglages tirés au sort : posés au premier lancement, puis à chaque nouveau tirage', () => {
+    const dir = tmp()
+    const read = () => JSON.parse(readFileSync(join(dir, 'Default', 'Preferences'), 'utf8'))
+    for (const seed of [1, 2, 3]) {
+      writePrefs(dir, { name: 'A', languages: ['fr'], fingerprint: { seed } as Profile['fingerprint'] })
+      const look = chromeLook(seed)
+      const p = read()
+      expect(p.browser).toEqual({ check_default_browser: false, theme: { color_scheme2: look.dark ? 2 : 1 } })
+      expect(p.bookmark_bar.show_on_all_tabs).toBe(look.bookmarksBar)
+      expect(p.webkit.webprefs.fonts.sansserif.Zyyy).toBe(look.sans)
+    }
   })
 })
 

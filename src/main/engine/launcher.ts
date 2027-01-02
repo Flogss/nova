@@ -9,8 +9,8 @@ export interface ContextSpec {
   /** Relais local http://127.0.0.1:port vers le proxy du profil. */
   proxyUrl?: string
   profile: Profile
-  /** Position de la fenêtre (cascade calculée par l'appelant, sert aussi à placer le toast). */
-  position: { x: number; y: number }
+  /** Place de la fenêtre à l'écran, calculée par l'appelant. */
+  bounds: { x: number; y: number; width: number; height: number }
   /** Robot de réchauffement : son coupé. */
   robot?: boolean
 }
@@ -25,10 +25,9 @@ const uiLocale = (l: string) => (/^(en-US|pt|zh)/.test(l) ? l : l.startsWith('en
 export async function openContext(s: ContextSpec): Promise<BrowserContext> {
   const p = s.profile
   writePrefs(s.userDataDir, p)
-  const { width, height } = p.fingerprint.window
   const args = [
-    `--window-size=${width},${height}`,
-    `--window-position=${s.position.x},${s.position.y}`,
+    `--window-size=${s.bounds.width},${s.bounds.height}`,
+    `--window-position=${s.bounds.x},${s.bounds.y}`,
     `--lang=${p.locale}`,
     `--accept-lang=${p.languages.join(',')}`,
     '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
@@ -44,6 +43,7 @@ export async function openContext(s: ContextSpec): Promise<BrowserContext> {
     headless: false,
     chromiumSandbox: true, // sinon l'outil coupe la protection de Chrome contre les sites piégés
     viewport: null,
+    colorScheme: null, // le thème vient des préférences du profil, pas de l'outil
     proxy: s.proxyUrl ? { server: s.proxyUrl } : undefined,
     timezoneId: p.timezone,
     geolocation: p.geolocation,

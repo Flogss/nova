@@ -19,7 +19,7 @@ const profile = { name: 'Robot', locale: 'fr-FR', languages: ['fr-FR', 'fr'], ti
 
 describe.skipIf(!engine.found)('robot', () => {
   it('mode accéléré : consentement, cookies, site cible visité en dernier', { timeout: 120_000 }, async () => {
-    const ctx = await openContext({ executablePath: engine.path!, userDataDir: mkdtempSync(join(tmpdir(), 'feur-robot-')), profile, position: { x: 80, y: 80 }, robot: true })
+    const ctx = await openContext({ executablePath: engine.path!, userDataDir: mkdtempSync(join(tmpdir(), 'feur-robot-')), profile, bounds: { x: 80, y: 80, width: 800, height: 600 }, robot: true })
     const docs: string[] = []
     try {
       await ctx.route('https://**/*', (route) => {
@@ -50,7 +50,7 @@ describe.skipIf(!engine.found)('robot', () => {
   })
 
   it('annulation : s’arrête vite', { timeout: 60_000 }, async () => {
-    const ctx = await openContext({ executablePath: engine.path!, userDataDir: mkdtempSync(join(tmpdir(), 'feur-robot-')), profile, position: { x: 80, y: 80 }, robot: true })
+    const ctx = await openContext({ executablePath: engine.path!, userDataDir: mkdtempSync(join(tmpdir(), 'feur-robot-')), profile, bounds: { x: 80, y: 80, width: 800, height: 600 }, robot: true })
     try {
       await ctx.route('https://**/*', (route) => route.fulfill({ contentType: 'text/html', body: html('x') }))
       const ac = new AbortController()

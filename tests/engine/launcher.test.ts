@@ -35,7 +35,7 @@ const profile = (seed: number, noise = true) =>
 
 async function run(p: Profile) {
   const userDataDir = mkdtempSync(join(tmpdir(), 'feur-engine-'))
-  const ctx = await openContext({ executablePath: engine.path!, userDataDir, profile: p, position: { x: 60, y: 60 } })
+  const ctx = await openContext({ executablePath: engine.path!, userDataDir, profile: p, bounds: { x: 60, y: 60, width: 900, height: 700 } })
   try {
     // Protection de Chrome coupée = bandeau « --no-sandbox » et sites piégés moins bien contenus.
     const command = execFileSync('ps', ['-axo', 'command='], { encoding: 'utf8' }).split('\n').find((l) => l.includes(userDataDir) && !l.includes('--type='))

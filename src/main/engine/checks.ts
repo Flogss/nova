@@ -47,7 +47,7 @@ export function evaluateLeaks(p: Profile, probe: Probe, o: { test?: ProxyTestRes
     { key: 'timezone', label: 'Fuseau', value: probe.timezone, status: probe.timezone === p.timezone ? 'ok' : 'fail' },
     { key: 'language', label: 'Langue', value: probe.language, status: probe.language === p.languages[0] ? 'ok' : 'fail' },
     { key: 'webrtc', label: 'WebRTC', value: rtcLeaks.length ? `fuite : ${rtcLeaks[0]}` : 'protégé', status: rtcLeaks.length ? 'fail' : 'ok' },
-    { key: 'fingerprint', label: 'Empreinte', value: p.fingerprint.noise && o.seedUnique ? 'unique' : 'réelle', status: 'ok' },
+    { key: 'fingerprint', label: 'Empreinte', value: o.seedUnique ? 'propre au profil' : 'partagée', status: 'ok' },
   ]
   const check: LeakCheck = {
     at: now.toISOString(),

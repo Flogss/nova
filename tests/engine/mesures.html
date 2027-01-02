@@ -1,0 +1,86 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Mesures</title>
+<!-- Ce qu'un script de détection peut lire. Servie en local par normal.test.ts, qui compare l'app à un Chrome ordinaire. -->
+<script>
+const o = {}
+const send = () => fetch('/', { method: 'POST', body: JSON.stringify(o) })
+onerror = (m, _u, l, c) => { o.PANNE = `${m} (${l}:${c})`; send() }
+onunhandledrejection = (e) => onerror(e.reason?.stack ?? e.reason)
+const wait = (ms, v) => new Promise((ok) => setTimeout(ok, ms, v))
+/** Range une mesure ; une erreur ou une lenteur est une mesure comme une autre. */
+const put = async (k, f) => { try { o[k] = await Promise.race([f(), wait(4000, 'LENT')]) } catch (e) { o[k] = `ERR ${e.name} ${e.message}` } }
+const width = (css) => { const e = document.createElement('span'); e.textContent = 'mmMwWLliI0fiflO&1'; e.style.cssText = `white-space:nowrap;position:absolute;${css}`; document.body.append(e); const w = e.getBoundingClientRect().width; e.remove(); return w.toFixed(3) }
+
+addEventListener('load', async () => {
+  const n = navigator
+  await put('polices', () => ['', 'font-family:serif', 'font-family:sans-serif', 'font-family:monospace', 'font-size:1px', 'font-family:system-ui'].map(width).join())
+  await put('reglages', () => ({ langues: [...n.languages], locale: Intl.DateTimeFormat().resolvedOptions().locale, fuseau: Intl.DateTimeFormat().resolvedOptions().timeZone }))
+  if (location.search) return send() // première visite : réglages de l'ordinateur seulement
+
+  await wait(2500) // voix de Google, chargées après coup
+  await put('barre', () => outerHeight - innerHeight)
+  await put('fenetre', () => [outerWidth, outerHeight, innerWidth].join())
+  await put('ecran', () => [screen.width, screen.height, screen.availWidth, screen.availHeight, screen.availTop, screen.colorDepth, devicePixelRatio, screen.isExtended].join())
+  for (const k of ['userAgent', 'platform', 'vendor', 'language', 'hardwareConcurrency', 'deviceMemory', 'maxTouchPoints', 'cookieEnabled', 'doNotTrack', 'pdfViewerEnabled', 'webdriver', 'globalPrivacyControl']) await put(`nav.${k}`, () => String(n[k]))
+  await put('nav.plugins', () => [...n.plugins].map((p) => p.name).join())
+  await put('nav.proprietes', () => [Object.getOwnPropertyNames(n), Object.getOwnPropertyNames(Navigator.prototype).sort()].join())
+  await put('uaData', async () => JSON.stringify(await n.userAgentData.getHighEntropyValues(['architecture', 'bitness', 'fullVersionList', 'model', 'platformVersion', 'wow64', 'formFactors'])))
+  await put('globales', () => Object.getOwnPropertyNames(window).sort())
+  await put('document', () => [Object.getOwnPropertyNames(document), Object.getOwnPropertyNames(Document.prototype).sort()].join())
+  await put('chrome', () => JSON.stringify(Object.entries(chrome).map(([k, v]) => [k, typeof v === 'object' ? Object.keys(v).sort() : typeof v])))
+  for (const name of ['notifications', 'geolocation', 'camera', 'microphone', 'clipboard-read', 'clipboard-write', 'midi', 'persistent-storage', 'storage-access', 'background-sync', 'local-fonts', 'window-management']) await put(`autorisation.${name}`, async () => (await n.permissions.query({ name })).state)
+  await put('notifications', () => Notification.permission)
+  await put('voix', async () => { speechSynthesis.getVoices(); await wait(700); return speechSynthesis.getVoices().map((v) => v.name).sort() })
+  await put('peripheriques', async () => (await n.mediaDevices.enumerateDevices()).map((d) => d.kind).join())
+  await put('webgl', () => { const g = document.createElement('canvas').getContext('webgl'); const e = g.getExtension('WEBGL_debug_renderer_info'); return [g.getParameter(e.UNMASKED_VENDOR_WEBGL), g.getParameter(e.UNMASKED_RENDERER_WEBGL), g.getSupportedExtensions(), g.getParameter(g.MAX_TEXTURE_SIZE)].join() })
+  await put('webgpu', async () => { const a = await n.gpu?.requestAdapter(); return a ? [a.info.vendor, a.info.architecture, a.features.size].join() : 'absent' })
+  await put('audio', () => { const a = new AudioContext(); return [a.sampleRate, a.baseLatency, a.destination.maxChannelCount].join() })
+  for (const q of ['prefers-color-scheme: dark', 'prefers-reduced-motion: reduce', 'prefers-reduced-transparency: reduce', 'prefers-contrast: no-preference', 'forced-colors: active', 'hover: hover', 'pointer: fine', 'color-gamut: p3', 'dynamic-range: high', 'display-mode: browser', 'inverted-colors: inverted']) await put(`media.${q}`, () => matchMedia(`(${q})`).matches)
+  await put('date', () => new Date(0).toString())
+  await put('connexion', () => [n.connection.effectiveType, n.connection.saveData, n.connection.type].join())
+  await put('stockage', async () => Math.round((await n.storage.estimate()).quota / 2 ** 30))
+  await put('etat', () => [document.hidden, document.hasFocus(), document.referrer, scrollbars.visible, locationbar.visible, performance.memory.jsHeapSizeLimit].join())
+  await put('apis', () => [typeof IdentityCredential, typeof PublicKeyCredential, typeof documentPictureInPicture, typeof Translator, typeof LanguageDetector, typeof Summarizer, typeof LanguageModel].join())
+  // Un outil de débogage branché lit la pile des erreurs affichées.
+  await put('debogueur', () => { let hit = false; const e = new Error(); Object.defineProperty(e, 'stack', { get() { hit = true; return '' } }); console.debug(e); console.log(e); return hit })
+  // Mêmes valeurs dans un cadre et dans un « worker » que dans la page.
+  const probe = '[navigator.language, navigator.languages.join(), navigator.hardwareConcurrency, navigator.deviceMemory, Intl.DateTimeFormat().resolvedOptions().timeZone, Intl.DateTimeFormat().resolvedOptions().locale, navigator.userAgent].join()'
+  const frame = document.createElement('iframe')
+  document.body.append(frame)
+  await put('cadre', () => frame.contentWindow.eval(`${probe}+navigator.webdriver`) === eval(`${probe}+navigator.webdriver`))
+  await put('worker', async () => { const w = new Worker(URL.createObjectURL(new Blob([`postMessage(${probe})`]))); return (await new Promise((ok) => (w.onmessage = (e) => ok(e.data)))) === eval(probe) })
+
+  // Pièges classiques : une fonction remplacée par un outil ne répond pas comme celle de Chrome.
+  const clean = (t) => String(t).replace(/(https?|blob):[^)\s]*/g, 'URL')
+  const trap = (f) => { try { const r = f(); return `ok ${typeof r === 'function' ? 'function' : clean(r)}` } catch (e) { return clean(`${e.name} ${e.message} ${e.stack}`) } }
+  const targets = [[HTMLCanvasElement, 'toDataURL'], [HTMLCanvasElement, 'toBlob'], [HTMLCanvasElement, 'getContext'], [CanvasRenderingContext2D, 'getImageData'], [CanvasRenderingContext2D, 'fillText'], [WebGLRenderingContext, 'readPixels'], [WebGLRenderingContext, 'getParameter'], [AudioBuffer, 'getChannelData'], [AnalyserNode, 'getFloatFrequencyData'], [OffscreenCanvas, 'convertToBlob'], [Function, 'toString'], [Permissions, 'query']]
+  for (const [{ prototype: proto, name: owner }, name] of targets) {
+    const f = proto[name]
+    const native = Object.getPrototypeOf(f)
+    const restored = (g) => () => { try { return g() } finally { Object.setPrototypeOf(f, native) } }
+    const traps = {
+      texte: () => `${f.toString()} ${frame.contentWindow.Function.prototype.toString.call(f)} ${JSON.stringify(Object.getOwnPropertyDescriptors(f))}`,
+      nouveau: () => new f(),
+      heritier: () => Object.create(f).toString(),
+      sansProto: restored(() => { Object.setPrototypeOf(f, null); return `${f}` }),
+      cycle: restored(() => Object.setPrototypeOf(f, Object.create(f))),
+      cycleReflect: restored(() => Reflect.setPrototypeOf(f, Object.create(f))),
+      instance: () => ({}) instanceof f,
+      mauvaisAppel: () => f.call({}),
+    }
+    for (const [k, g] of Object.entries(traps)) o[`piege.${owner}.${name}.${k}`] = trap(g)
+  }
+  await put('piege.argument', () => { let stack; document.createElement('canvas').toDataURL({ toString() { stack = new Error('x').stack; return 'image/png' } }); return clean(stack) })
+  // Pixels écrits puis relus : aucun ne doit avoir bougé.
+  await put('piege.pixels', () => {
+    const c = Object.assign(document.createElement('canvas'), { width: 120, height: 60 }).getContext('2d')
+    const a = c.createImageData(120, 60)
+    a.data.forEach((_, i) => (a.data[i] = i % 4 === 3 ? 255 : i * 7919 + (i >> 3) * 31))
+    c.putImageData(a, 0, 0)
+    const b = c.getImageData(0, 0, 120, 60).data
+    return b.every((v, i) => v === a.data[i])
+  })
+  await send()
+})
+</script>

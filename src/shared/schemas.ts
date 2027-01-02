@@ -215,6 +215,8 @@ export const DbFileZ = z.object({
   mailboxes: z.array(MailboxZ).default([]),
   hiddenSenders: z.array(z.string()).default([]),
   messages: z.array(StoredMailZ).default([]),
+  /** Bruit d'empreinte coupé une fois pour les profils d'avant, où il était activé d'office (voir loadDb). */
+  noiseOff: z.boolean().optional(),
 })
 
 // ---------- Entrées IPC (frontière de confiance renderer → main) ----------

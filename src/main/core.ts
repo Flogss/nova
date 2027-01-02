@@ -13,7 +13,7 @@ import { IONOS_URL, OUTLOOK_URL, PROXY_TEST_TTL_MS } from '../shared/constants'
 import { countryFromLocale, countryName, ipPhrase } from '../shared/countries'
 import { colorForIndex, detectCarrier, initialsOf, isRefusal, newMails, parseTrackingNumbers, webmailOf } from '../shared/derive'
 import { resolveSite } from '../shared/presets'
-import { applyProfilePatch, autoSettings, expectedChecks, makeProfile, tetherSource } from '../shared/profile'
+import { applyProfilePatch, autoSettings, expectedChecks, makeProfile, pickWindow, tetherSource } from '../shared/profile'
 import { parseProxyList } from '../shared/proxyparse'
 import { uniqueSeed } from '../shared/random'
 import { ProxyInputZ, isEmail } from '../shared/schemas'
@@ -119,6 +119,11 @@ export function createCore(host: Host): Core {
   const sourceOf = (p: Profile) => tetherSource(p) ?? proxyOf(p)
   const owner = (proxyId: string) => db.profiles.find((p) => p.proxyId === proxyId)
   const seeds = () => db.profiles.map((p) => p.fingerprint.seed)
+  /** Nouveau tirage des réglages du profil, appliqué au prochain lancement. */
+  const redraw = (p: Profile) => {
+    p.fingerprint.seed = uniqueSeed(seeds())
+    p.fingerprint.window = pickWindow(p.fingerprint.seed, host.display().workArea)
+  }
   const seedUnique = (p: Profile) => db.profiles.filter((x) => x.fingerprint.seed === p.fingerprint.seed).length === 1
   const running = () => [...runtimes].filter(([, r]) => r.kind === 'manual').map(([id]) => id)
   const robotsActive = () => [...runtimes.values()].filter((r) => r.kind === 'warmup' || r.kind === 'generation').length
@@ -226,13 +231,21 @@ export function createCore(host: Host): Core {
 
   // ---------- lancement ----------
 
-  /** Fenêtres en cascade à partir de (80, 60) ; la position sert aussi à placer le toast. */
-  function cascade() {
+  /** Fenêtre du profil, réduite à l'écran du moment (moniteur débranché) : plus grande que l'écran, elle paraîtrait fausse. */
+  const windowOf = (p: Profile) => {
+    const { workArea } = host.display()
+    return { width: Math.min(p.fingerprint.window.width, workArea.width), height: Math.min(p.fingerprint.window.height, workArea.height) }
+  }
+
+  /** Fenêtres en cascade à partir de (80, 60), sans sortir de l'écran ; sert aussi à placer le toast. */
+  function cascade(p: Profile) {
     const used = new Set([...runtimes.values()].filter((r) => r.kind === 'manual').map((r) => r.index))
     let index = 0
     while (used.has(index)) index++
     const k = index % 8
-    return { x: 80 + 32 * k, y: 60 + 32 * k, index }
+    const { workArea } = host.display()
+    const size = windowOf(p)
+    return { x: Math.min(80 + 32 * k, workArea.width - size.width), y: Math.min(60 + 32 * k, workArea.height - size.height), ...size, index }
   }
 
   async function preChecks(p: Profile) {
@@ -253,7 +266,7 @@ export function createCore(host: Host): Core {
         return { ok: false as const, checks }
       }
       if (c.key === 'browser' && !engine.found) return fail('Google Chrome est introuvable : installez-le ou indiquez son chemin dans les réglages.')
-      if (c.key === 'fingerprint' && p.fingerprint.noise && !seedUnique(p)) return fail("Empreinte identique à celle d'un autre profil.", 'regenerateFingerprint')
+      if (c.key === 'fingerprint' && !seedUnique(p)) return fail("Empreinte identique à celle d'un autre profil.", 'regenerateFingerprint')
       if (c.key === 'proxy' && tether) {
         const busy = tetherBusy(p.id)
         if (busy) return fail(tetherTaken(busy.name))
@@ -308,11 +321,11 @@ export function createCore(host: Host): Core {
   }
 
   /** Contrôles après lancement (toast natif sur la fenêtre Chrome), puis ouverture du site cible si tout est sain. Renvoie true sans fuite. */
-  async function postLaunch(p: Profile, ctx: BrowserContext, test: ProxyTestResult | undefined, pos: { x: number; y: number }): Promise<boolean> {
+  async function postLaunch(p: Profile, ctx: BrowserContext, test: ProxyTestResult | undefined, pos: Bounds): Promise<boolean> {
     const expected = { ip: test?.exitIp, timezone: p.timezone, language: p.languages[0], webrtcIps: [], webdriver: false }
     leaks[p.id] = { steps: evaluateLeaks(p, expected, { test, seedUnique: seedUnique(p) }).steps.map((s) => ({ ...s, status: 'pending' as const })), done: false, ok: false }
     push()
-    host.showToast(p.id, { x: pos.x + p.fingerprint.window.width - 300 - 24, y: pos.y + 96, width: 300, height: 236 })
+    host.showToast(p.id, { x: pos.x + pos.width - 300 - 24, y: pos.y + 96, width: 300, height: 236 })
     try {
       const page = ctx.pages()[0] ?? (await ctx.newPage())
       // En partage de connexion, l'IP de l'ordinateur est celle du téléphone : rien à comparer.
@@ -562,7 +575,7 @@ export function createCore(host: Host): Core {
     const session: Session = { id: randomUUID(), profileId: id, kind, startedAt: nowIso() }
     try {
       rt.relay = await openRelay(sig ? null : upstream(px!), sig ? netGuard(p, sig) : undefined)
-      rt.ctx = await openContext({ executablePath: engine.path, userDataDir: profileDir(id), proxyUrl: rt.relay.url, profile: p, position: { x: 40, y: 40 }, robot: true })
+      rt.ctx = await openContext({ executablePath: engine.path, userDataDir: profileDir(id), proxyUrl: rt.relay.url, profile: p, bounds: { x: 40, y: 40, ...windowOf(p) }, robot: true })
       await minimizeWindow(rt.ctx, rt.ctx.pages()[0] ?? (await rt.ctx.newPage())).catch(() => {})
       const site = p.targetSite ? resolveSite(p.targetSite) : null
       const res = await runRobot(rt.ctx, {
@@ -613,7 +626,7 @@ export function createCore(host: Host): Core {
     const rt: Runtime = { kind: 'transfer', index: -1 }
     runtimes.set(p.id, rt)
     try {
-      rt.ctx = await openContext({ executablePath, userDataDir: profileDir(p.id), proxyUrl: BLACKHOLE, profile: p, position: { x: 40, y: 40 }, robot: true })
+      rt.ctx = await openContext({ executablePath, userDataDir: profileDir(p.id), proxyUrl: BLACKHOLE, profile: p, bounds: { x: 40, y: 40, ...windowOf(p) }, robot: true })
       await minimizeWindow(rt.ctx, rt.ctx.pages()[0] ?? (await rt.ctx.newPage())).catch(() => {})
       return await fn(rt.ctx)
     } finally {
@@ -688,7 +701,7 @@ export function createCore(host: Host): Core {
     },
     async regenerateFingerprint(id) {
       const p = profile(id)
-      p.fingerprint.seed = uniqueSeed(seeds())
+      redraw(p)
       p.updatedAt = nowIso()
       push()
       return structuredClone(p)
@@ -709,7 +722,7 @@ export function createCore(host: Host): Core {
       const busy = tethering(p) && tetherBusy(id)
       if (busy) throw new Error(tetherTaken(busy.name))
 
-      const pos = cascade()
+      const pos = cascade(p)
       const rt: Runtime = { kind: 'manual', index: pos.index }
       runtimes.set(id, rt)
       let ctx: BrowserContext
@@ -717,7 +730,7 @@ export function createCore(host: Host): Core {
         // Le relais suit ce qui a été vérifié (le profil a pu changer entre-temps) : jamais de sortie directe sans garde.
         if (!pre.px && !pre.sig) throw new Error('aucune connexion vérifiée')
         rt.relay = await openRelay(pre.px ? upstream(pre.px) : null, pre.sig ? netGuard(p, pre.sig) : undefined)
-        ctx = rt.ctx = await openContext({ executablePath: assertChrome(), userDataDir: profileDir(id), proxyUrl: rt.relay.url, profile: p, position: pos })
+        ctx = rt.ctx = await openContext({ executablePath: assertChrome(), userDataDir: profileDir(id), proxyUrl: rt.relay.url, profile: p, bounds: pos })
       } catch (e) {
         runtimes.delete(id)
         await rt.relay?.close().catch(() => {})
@@ -788,11 +801,11 @@ export function createCore(host: Host): Core {
           p.auto = true
           Object.assign(p, autoSettings(p.targetSite, p.fingerprint.seed, sourceOf(p)?.lastTest))
           break
-        case 'enableNoise':
-          p.fingerprint.noise = true
+        case 'disableNoise':
+          p.fingerprint.noise = false
           break
         case 'regenerateFingerprint':
-          p.fingerprint.seed = uniqueSeed(seeds())
+          redraw(p)
           break
       }
       p.updatedAt = nowIso()
@@ -843,7 +856,7 @@ export function createCore(host: Host): Core {
       const p: Profile = {
         ...rest, id: randomUUID(), name, initials: initialsOf(name), proxyId,
         // L'empreinte reste réelle : système et version de Chrome sont ceux de cette machine.
-        fingerprint: { ...rest.fingerprint, seed: seedTaken ? uniqueSeed(seeds()) : rest.fingerprint.seed, os: engine.os, osLabel: engine.osLabel, browserMajor: engine.major ?? 0, screen },
+        fingerprint: { ...rest.fingerprint, seed: seedTaken ? uniqueSeed(seeds()) : rest.fingerprint.seed, noise: db.settings.noiseDefault, os: engine.os, osLabel: engine.osLabel, browserMajor: engine.major ?? 0, screen },
         cookies: { target: c.target, count: c.count, generateOnCreate: false },
         warmup: { enabled: true, sessions: w.sessions, lastAt: w.lastAt },
         status: 'ready', updatedAt: nowIso(),

@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { Cookie, Globe, IdCard, Play, Plus, Search, X } from 'lucide-react'
+import { Cookie, Globe, IdCard, Moon, Play, Plus, Search, Sun, X } from 'lucide-react'
 import type { AppState, Profile, PublicProxy } from '../../../shared/types'
 import { proxyLabel } from '../../../shared/derive'
+import { chromeLook } from '../../../shared/profile'
 import { api } from '../api'
 import { Button, Chip, EASE, IconButton, LogoTile, PageHeader, ScoreRing, SearchInput, cx, gradient } from '../ui'
 
@@ -135,6 +136,7 @@ function ProfileCard({ p, proxy, running, onScore, onLaunch, onEdit, onSheet }: 
 }) {
   const accelerated = p.status === 'generating' && p.warmup.mode === 'accelerated'
   const fp = p.fingerprint
+  const { dark } = chromeLook(fp.seed)
   return (
     <motion.div
       layout="position"
@@ -169,8 +171,9 @@ function ProfileCard({ p, proxy, running, onScore, onLaunch, onEdit, onSheet }: 
         <div className="flex gap-1.5 mt-2.5">
           <Chip icon={Globe}>{p.country}</Chip>
           <Chip>
-            {fp.screen.width}×{fp.screen.height}
+            {fp.window.width}×{fp.window.height}
           </Chip>
+          <Chip icon={dark ? Moon : Sun}>{dark ? 'Sombre' : 'Clair'}</Chip>
         </div>
         <div className="mt-auto pt-3.5 flex items-center justify-between gap-2">
           <span className="text-[11px] text-t3 truncate">{p.network === 'tethering' ? `Téléphone${p.tetherTest?.city ? ` · ${p.tetherTest.city}` : ''}` : proxy ? proxyLabel(proxy) : 'Aucun proxy'}</span>

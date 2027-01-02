@@ -38,10 +38,10 @@ function fingerprint(p: Profile, ctx: ScoreContext): ScoreCriterion {
   if (!ctx.seedUnique) {
     hints.push("Empreinte identique à celle d'un autre profil.")
     fix = 'regenerateFingerprint'
-  } else if (!p.fingerprint.noise) {
+  } else if (p.fingerprint.noise) {
     pts += 3
-    hints.push("Bruit d'empreinte désactivé : l'empreinte est celle de cette machine.")
-    fix = 'enableNoise'
+    hints.push("Bruit d'empreinte activé : certains sites repèrent cette modification.")
+    fix = 'disableNoise'
   } else pts += 7
   if (ctx.installedMajor && p.fingerprint.browserMajor && p.fingerprint.browserMajor < ctx.installedMajor - 2) {
     pts += 3

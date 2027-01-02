@@ -6,7 +6,7 @@ import { DEFAULT_SETTINGS } from '../../shared/constants'
 
 const KEEP_SESSIONS_MS = 120 * 86_400_000
 
-export const emptyDb = (): DbFile => ({ version: 1, profiles: [], proxies: [], groups: [], sessions: [], settings: structuredClone(DEFAULT_SETTINGS), parcels: [], mails: [], mailboxes: [], hiddenSenders: [], messages: [] })
+export const emptyDb = (): DbFile => ({ version: 1, profiles: [], proxies: [], groups: [], sessions: [], settings: structuredClone(DEFAULT_SETTINGS), parcels: [], mails: [], mailboxes: [], hiddenSenders: [], messages: [], noiseOff: true })
 
 /**
  * Charge db.json et le valide. Fichier illisible → renommé en db.corrupt-<horodatage>.json, base vide.
@@ -24,6 +24,12 @@ export function loadDb(file: string, now = Date.now()): { db: DbFile; corrupt?: 
   }
   for (const p of db.profiles) {
     if (p.status === 'running' || p.status === 'generating' || p.status === 'warming') p.status = 'ready'
+  }
+  if (!db.noiseOff) {
+    // Activé d'office jusqu'ici, alors que les pièges courants des sites le repèrent : coupé une fois, puis libre à chacun.
+    for (const p of db.profiles) p.fingerprint.noise = false
+    db.settings.noiseDefault = false
+    db.noiseOff = true
   }
   db.sessions = db.sessions.filter((s) => now - Date.parse(s.startedAt) < KEEP_SESSIONS_MS)
   return { db }

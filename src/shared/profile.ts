@@ -2,7 +2,7 @@ import type { CountryCode, EngineInfo, LaunchCheck, NewProfileInput, Profile, Pr
 import { COUNTRIES, countryName, isCountryCode, languagesFor } from './countries'
 import { colorForIndex, initialsOf, PROXY_TYPE_TILE } from './derive'
 import { resolveSite } from './presets'
-import { mulberry32 } from './random'
+import { mulberry32, randInt } from './random'
 import type { ScoreProxy } from './score'
 
 export interface AutoSettings {
@@ -37,21 +37,36 @@ export function autoSettings(targetSite: string | undefined, seed: number, test?
   }
 }
 
-const WINDOWS: [number, number, number][] = [
-  [1280, 800, 1], [1366, 768, 2], [1440, 900, 2], [1536, 864, 3], [1600, 900, 2], [1680, 1050, 1], [1920, 1080, 4],
-]
+/** Taille de fenêtre comme on la règle à la main, sans jamais dépasser l'écran. */
+export function pickWindow(seed: number, work: Size): Size {
+  const rng = mulberry32(seed ^ 0x9e3779b9)
+  const side = (min: number, max: number) => (max <= min ? max : randInt(rng, min, max))
+  return { width: side(1100, Math.min(work.width, 1680)), height: side(720, Math.min(work.height, 1080)) }
+}
 
-/** Taille de fenêtre courante, tirée au sort (pondérée) parmi celles qui tiennent à l'écran. */
-export function pickWindow(rng: () => number, work: Size): Size {
-  const fit = WINDOWS.filter(([w, h]) => w <= work.width && h <= work.height)
-  const pool: [number, number, number][] = fit.length ? fit : [[Math.min(1280, work.width), Math.min(800, work.height), 1]]
-  let r = rng() * pool.reduce((s, x) => s + x[2], 0)
-  for (const [width, height, weight] of pool) {
-    r -= weight
-    if (r <= 0) return { width, height }
+// shortcut: polices fournies avec macOS ; prévoir une autre liste si l'app sert sous Windows.
+const SERIF = ['Times', 'Times New Roman', 'Georgia', 'Palatino', 'Baskerville', 'Charter', 'Hoefler Text']
+const SANS = ['Helvetica', 'Helvetica Neue', 'Arial', 'Avenir Next', 'Lucida Grande']
+const MONO = ['Menlo', 'Monaco', 'Courier New', 'Courier', 'Andale Mono']
+
+/**
+ * Paramètres de Chrome qui changent d'une personne à l'autre, tirés de la graine du profil. Chrome les applique vraiment :
+ * un site n'y voit aucun trucage, alors qu'un faux processeur ou un faux écran se contredit d'une page à son « worker ».
+ * Ne rien réordonner : les valeurs affichées des profils existants changeraient.
+ */
+export function chromeLook(seed: number) {
+  const rng = mulberry32(seed ^ 0x2545f491)
+  const pick = <T>(list: T[]) => list[Math.floor(rng() * list.length)] as T
+  return {
+    dark: pick([true, false]),
+    bookmarksBar: pick([true, false]),
+    serif: pick(SERIF),
+    sans: pick(SANS),
+    mono: pick(MONO),
+    monoSize: pick([12, 13, 14]),
+    /** Taille minimale du texte ; 0 = pas de minimum (réglage d'origine). */
+    minSize: pick([0, 6, 8, 9, 10]),
   }
-  const [width, height] = pool[pool.length - 1] as [number, number, number]
-  return { width, height }
 }
 
 export interface MakeProfileCtx {
@@ -87,7 +102,7 @@ export function makeProfile(input: NewProfileInput, ctx: MakeProfileCtx): Profil
       os: ctx.engine.os,
       osLabel: ctx.engine.osLabel,
       browserMajor: ctx.engine.major ?? 0,
-      window: pickWindow(mulberry32(ctx.seed ^ 0x9e3779b9), ctx.workArea),
+      window: pickWindow(ctx.seed, ctx.workArea),
       screen: ctx.screen,
     },
     cookies: { target: input.cookies.target, count: 0, generateOnCreate: input.cookies.generateOnCreate },
@@ -111,7 +126,7 @@ export function expectedChecks(p: Profile, proxy: { type: ProxyType; lastTest?: 
       : 'aucun'
   return [
     { key: 'browser', label: 'Navigateur', value: engine.found ? `Chrome ${engine.major ?? ''}`.trim() : 'Introuvable', status: 'pending' },
-    { key: 'fingerprint', label: 'Empreinte', value: p.fingerprint.noise ? 'unique sur cet appareil' : 'réelle (partagée)', status: 'pending' },
+    { key: 'fingerprint', label: 'Empreinte', value: p.fingerprint.noise ? 'bruit ajouté' : 'propre au profil', status: 'pending' },
     { key: 'proxy', label: tether ? 'Connexion' : 'Proxy', value: proxyValue, status: 'pending' },
     { key: 'site', label: 'Site cible', value: site ? `${site.domain}${site.country ? ` · IP ${COUNTRIES[site.country].name}` : ''}` : 'aucun', status: 'pending' },
     { key: 'timezone', label: 'Fuseau horaire', value: p.timezone, status: 'pending' },

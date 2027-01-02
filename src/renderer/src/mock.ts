@@ -11,7 +11,7 @@ import { fmtMs } from '../../shared/format'
 import { resolveSite } from '../../shared/presets'
 import { applyProfilePatch, autoSettings, expectedChecks, makeProfile, pickWindow, tetherSource } from '../../shared/profile'
 import { parseProxyList } from '../../shared/proxyparse'
-import { mulberry32, uniqueSeed } from '../../shared/random'
+import { uniqueSeed } from '../../shared/random'
 import { MailDraftZ, MailInputZ, ResendKeyZ } from '../../shared/schemas'
 import { computeScore } from '../../shared/score'
 import { computeDashboard } from '../../shared/stats'
@@ -109,6 +109,10 @@ export function createMockApi(): Api {
   const proxyById = (id?: string) => (id ? proxies.find((x) => x.id === id) : undefined)
   const owner = (proxyId: string) => profiles.find((p) => p.proxyId === proxyId)
   const seeds = () => profiles.map((p) => p.fingerprint.seed)
+  const redraw = (p: Profile) => {
+    p.fingerprint.seed = uniqueSeed(seeds())
+    p.fingerprint.window = pickWindow(p.fingerprint.seed, { width: 1920, height: 1040 })
+  }
 
   const profiles: Profile[] = []
   for (const [id, name, color, osLabel, [sw, sh], proxyId, site, cookies, nDomains, days, sessions, groupId, ago] of PROFILE_SEED) {
@@ -121,8 +125,8 @@ export function createMockApi(): Api {
       id, name, initials: initialsOf(name), color, groupId, identity: IDENTITY_SEED[id],
       targetSite: resolved?.domain, presetId: resolved?.presetId, proxyId, ...auto, auto: true,
       fingerprint: {
-        seed, noise: true, os: 'windows', osLabel, browserMajor: 150, screen: { width: sw, height: sh },
-        window: pickWindow(mulberry32(seed ^ 0x9e3779b9), { width: sw, height: sh - 40 }),
+        seed, noise: false, os: 'windows', osLabel, browserMajor: 150, screen: { width: sw, height: sh },
+        window: pickWindow(seed, { width: sw, height: sh - 40 }),
       },
       cookies: { target: 300, count: cookies, generateOnCreate: true },
       warmup: { enabled: true, sessions, lastAt: new Date(now - ago).toISOString(), mode: 'normal', finishedAt: created },
@@ -197,7 +201,7 @@ export function createMockApi(): Api {
     { key: 'timezone', label: 'Fuseau', value: p.timezone, status },
     { key: 'language', label: 'Langue', value: p.locale, status },
     { key: 'webrtc', label: 'WebRTC', value: 'protégé', status },
-    { key: 'fingerprint', label: 'Empreinte', value: p.fingerprint.noise ? 'unique' : 'réelle', status },
+    { key: 'fingerprint', label: 'Empreinte', value: 'propre au profil', status },
   ]
   for (const id of running) {
     const p = profiles.find((x) => x.id === id)
@@ -407,7 +411,7 @@ export function createMockApi(): Api {
     },
     async regenerateFingerprint(id) {
       const p = mustProfile(id)
-      p.fingerprint.seed = uniqueSeed(seeds())
+      redraw(p)
       p.updatedAt = nowIso()
       push()
       return structuredClone(p)
@@ -490,11 +494,11 @@ export function createMockApi(): Api {
           p.auto = true
           realign(p)
           break
-        case 'enableNoise':
-          p.fingerprint.noise = true
+        case 'disableNoise':
+          p.fingerprint.noise = false
           break
         case 'regenerateFingerprint':
-          p.fingerprint.seed = uniqueSeed(seeds())
+          redraw(p)
           break
       }
       p.updatedAt = nowIso()

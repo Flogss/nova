@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { Check, ChevronDown, Cookie, Globe, Loader2, Pencil, Plus, ShieldCheck, Target, TriangleAlert, X } from 'lucide-react'
+import { Check, ChevronDown, Cookie, Dices, Globe, Loader2, Pencil, Plus, ShieldCheck, Target, TriangleAlert, X } from 'lucide-react'
 import type { AppState, ProxyTestResult, PublicProxy, SiteResolution } from '../../../shared/types'
 import { PROXY_TYPE_TILE, proxyLabel, proxyLocation, proxyMeta } from '../../../shared/derive'
 import { countryName } from '../../../shared/countries'
@@ -186,6 +186,12 @@ export function NewProfileModal({ open, editId, state, defaultGroupId, onClose, 
               />
               <Toggle checked={cookiesOn} onChange={setCookiesOn} label="Générer des cookies" />
             </div>
+          )}
+          {!editing && (
+            <p className="flex items-start gap-2 text-[11.5px] text-t2 leading-relaxed">
+              <Dices size={14} className="shrink-0 mt-[2px] text-t3" />
+              Fenêtre, thème, polices et position sont tirés au hasard pour ce profil, et cohérents entre eux.
+            </p>
           )}
         </div>
 

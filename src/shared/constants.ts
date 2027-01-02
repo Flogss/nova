@@ -6,10 +6,10 @@ export const CARD_COLORS = ['blue', 'violet', 'green', 'amber', 'pink', 'cyan', 
 export const PROXY_TYPES = ['residential', 'mobile', 'isp', 'datacenter'] as const
 export const PROXY_PROTOCOLS = ['http', 'https', 'socks5'] as const
 export const PROXY_MODES = ['static', 'rotating'] as const
-export const FIX_ACTIONS = ['testProxy', 'changeProxy', 'warmup', 'alignSettings', 'enableNoise', 'regenerateFingerprint'] as const
+export const FIX_ACTIONS = ['testProxy', 'changeProxy', 'warmup', 'alignSettings', 'disableNoise', 'regenerateFingerprint'] as const
 
 export const DEFAULT_SETTINGS: Settings = {
-  noiseDefault: true,
+  noiseDefault: false,
   cookieTargetDefault: 300,
   warmup: { enabled: true, intervalHours: 24, windowStart: 9, windowEnd: 23, maxParallel: 2 },
   ipIntel: { provider: 'ip-api' },

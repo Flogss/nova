@@ -48,7 +48,7 @@ export function SettingsView({ state, onImportProfile }: { state: AppState; onIm
         </Section>
 
         <Section title="Empreinte">
-          <Row label="Bruit d'empreinte (canvas, WebGL, audio)" desc="Rend chaque profil unique sur cette machine. S'applique aux nouveaux profils.">
+          <Row label="Bruit d'empreinte (canvas, WebGL, audio)" desc="Certains sites repèrent cette modification : à laisser éteint sauf besoin. S'applique aux nouveaux profils.">
             <Toggle checked={s.noiseDefault} onChange={(v) => void save({ noiseDefault: v })} label="Bruit d'empreinte" />
           </Row>
         </Section>
