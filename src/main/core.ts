@@ -1,27 +1,30 @@
-import { randomInt, randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { constants as fsConstants, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { basename, extname, join } from 'node:path'
+import PostalMime, { addressParser } from 'postal-mime'
 import { fetch } from 'undici'
 import type { BrowserContext, Page } from 'patchright'
 import type {
-  Api, AppEvent, AppState, EngineInfo, FixAction, Group, LaunchCheck, Mailbox, Manifest, Profile, Proxy, ProxyInput, ProxyTestResult, ProxyType,
-  ProfileDocument, PublicProxy, Session, Size,
+  Api, AppEvent, AppState, EngineInfo, FixAction, Group, LaunchCheck, Mailbox, MailMessage, Manifest, Profile, Proxy, ProxyInput, ProxyTestResult, ProxyType,
+  ProfileDocument, PublicProxy, Session, Size, StoredMail,
 } from '../shared/types'
 import { APP_NAME, FILE_EXT } from '../shared/brand'
 import { IONOS_URL, OUTLOOK_URL, PROXY_TEST_TTL_MS } from '../shared/constants'
 import { countryFromLocale, countryName, ipPhrase } from '../shared/countries'
-import { colorForIndex, detectCarrier, initialsOf, newMails, parseTrackingNumbers, webmailOf } from '../shared/derive'
+import { colorForIndex, detectCarrier, initialsOf, isRefusal, newMails, parseTrackingNumbers, webmailOf } from '../shared/derive'
 import { resolveSite } from '../shared/presets'
 import { applyProfilePatch, autoSettings, expectedChecks, makeProfile, tetherSource } from '../shared/profile'
 import { parseProxyList } from '../shared/proxyparse'
 import { uniqueSeed } from '../shared/random'
-import { ProxyInputZ } from '../shared/schemas'
+import { ProxyInputZ, isEmail } from '../shared/schemas'
 import { computeScore } from '../shared/score'
 import { computeDashboard } from '../shared/stats'
 import { detectChrome } from './engine/chrome'
 import { evaluateLeaks, probePage } from './engine/checks'
 import { minimizeWindow, openContext } from './engine/launcher'
-import { IONOS_IMAP, collectNewPdfs, collectPdfs, listMessages, markSeen, readMessage, trash, withImap, type ImapServer, type Pdf } from './mail/imap'
+import { IONOS_IMAP, collectNewPdfs, collectPdfs, listMessages, markSeen, readMessage, trash, withImap, type ImapServer } from './mail/imap'
+import { contentOf, pdfsIn, toEml, type Pdf } from './mail/mime'
+import { domainSetup, download, incoming, registerDomain, send, type Account } from './mail/resend'
 import { networkSignature, onIphoneHotspot } from './proxy/network'
 import { openRelay, type Relay, type Upstream } from './proxy/relay'
 import { runProxyTest } from './proxy/tester'
@@ -56,11 +59,12 @@ export interface Host {
   openSheetWindow(profileId: string, title: string): void
   /** Boîte mail sans profil : fenêtre de l'app avec sa propre session, sur la connexion de l'ordinateur. */
   openMailWindow(key: string, title: string, url: string): void
-  /** Serveurs mail d'un domaine. */
-  resolveMx(domain: string): Promise<string[]>
+  /** Serveurs mail d'un domaine. `fresh` : lus à la source, sans le cache DNS. */
+  resolveMx(domain: string, fresh?: boolean): Promise<{ exchange: string; priority: number }[]>
   copyText(text: string): void
-  /** Serveur IMAP de remplacement (tests). */
+  /** Serveurs de remplacement (tests). */
   imapServer?: ImapServer
+  resendUrl?: string
   openPath(path: string): void
   openUrl(url: string): void
   popupMenu(items: MenuItem[]): void
@@ -68,8 +72,8 @@ export interface Host {
 
 export type Core = Omit<Api, 'onState' | 'onEvent'> & {
   shutdown(): Promise<void>
-  /** Passage des PDF automatiques (toutes les 5 min ; appelé à la main dans les tests). */
-  checkNewPdfs(): Promise<void>
+  /** Passage automatique sur les mails (toutes les 5 min ; appelé à la main dans les tests). */
+  checkMail(): Promise<void>
 }
 
 type Kind = 'manual' | 'warmup' | 'generation' | 'transfer'
@@ -83,14 +87,8 @@ const msg = (e: unknown) => (e instanceof Error ? e.message : String(e)).split('
 const NO_TETHER = "Partage de connexion non détecté : connectez l'ordinateur au partage de connexion de votre téléphone (l'IP actuelle n'est pas une IP mobile)."
 const tetherTaken = (name: string) => `« ${name} » utilise déjà le partage de connexion : un seul profil à la fois sur la même IP.`
 
-const PASSWORD_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789-_!'
-/** 20 caractères, avec majuscule, minuscule, chiffre et signe ; sans 0/O ni 1/l/I, pénibles à recopier à la main. */
-function newMailPassword(): string {
-  for (;;) {
-    const p = Array.from({ length: 20 }, () => PASSWORD_CHARS[randomInt(PASSWORD_CHARS.length)]).join('')
-    if ([/[A-Z]/, /[a-z]/, /\d/, /[-_!]/].every((r) => r.test(p))) return p
-  }
-}
+/** Nom de fichier sans caractère interdit. */
+const safeName = (name: string) => name.replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').slice(0, 100)
 
 export function createCore(host: Host): Core {
   const dbFile = join(host.dataDir, 'data', 'db.json')
@@ -149,7 +147,9 @@ export function createCore(host: Host): Core {
     for (const p of db.profiles) p.score = scoreOf(p).total
     return structuredClone({
       profiles: db.profiles, proxies: db.proxies.map(pub), groups: db.groups, settings: db.settings, running: running(), engine, parcels: db.parcels, mails: db.mails,
-      mailboxes: db.mailboxes.map((b) => ({ user: b.user, domain: domainOf(b.user), autoPdf: b.autoPdf, pending: b.pending })), hiddenSenders: db.hiddenSenders,
+      // En attente sans Resend : mise en place IONOS d'une ancienne version, jamais terminée.
+      mailboxes: db.mailboxes.filter((b) => b.domainId || !b.pending).map((b) => ({ user: b.user, domain: domainOf(b.user), autoPdf: b.autoPdf, pending: b.pending, resend: !!b.domainId })),
+      hiddenSenders: db.hiddenSenders,
       leaks, dataDir: host.dataDir, version: host.version,
     })
   }
@@ -370,66 +370,133 @@ export function createCore(host: Host): Core {
     write(dest)
     const now = new Date()
     utimesSync(dest, now, now) // date d'ajout, pas celle du fichier d'origine
+    return basename(dest)
   }
 
-  // ---------- Boîtes IMAP ----------
+  // ---------- Mails du domaine ----------
   const mailPdfDir = join(host.dataDir, 'mail-pdf')
+  const mailDir = join(host.dataDir, 'mail')
+  const boxOf = (domain: string) => db.mailboxes.find((x) => domainOf(x.user) === domain)
   function mailbox(domain: string) {
-    const b = db.mailboxes.find((x) => domainOf(x.user) === domain)
+    const b = boxOf(domain)
     if (!b || b.pending) throw new Error('Boîte mail non connectée')
     return b
   }
-  function passwordOf(b: Mailbox) {
-    const pass = host.unseal(b.passwordEnc)
-    if (!pass) throw new Error(`Mot de passe de ${b.user} illisible : déconnectez la boîte puis reconnectez-la`)
-    return pass
+  function secretOf(b: Mailbox) {
+    const s = host.unseal(b.passwordEnc)
+    if (!s) throw new Error(b.domainId ? 'Clé Resend illisible : collez-la de nouveau' : `Mot de passe de ${b.user} illisible : déconnectez la boîte puis reconnectez-la`)
+    return s
   }
-  const login = (b: Mailbox) => ({ ...(host.imapServer ?? IONOS_IMAP), user: b.user, pass: passwordOf(b) })
+  const login = (b: Mailbox) => ({ ...(host.imapServer ?? IONOS_IMAP), user: b.user, pass: secretOf(b) })
+  const account = (b: Mailbox): Account => ({ key: secretOf(b), url: host.resendUrl })
   /** PDF rangés dans les documents du profil destinataire, sinon dans mail-pdf/<adresse>. */
   function savePdfs(b: Mailbox, to: string[], pdfs: Pdf[]) {
     const mine = to.filter((a) => domainOf(a) === domainOf(b.user))
     const owner = db.profiles.find((p) => mine.includes(p.identity?.email?.toLowerCase() ?? ''))?.id ?? db.mails.find((m) => m.profileId && mine.includes(m.email.toLowerCase()))?.profileId
     const dir = owner ? docsDir(owner) : join(mailPdfDir, (mine[0] ?? 'autres').replace(/[^a-z0-9@._+-]/g, '_'))
-    for (const f of pdfs) {
-      const name = f.name.replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').replace(/\.pdf$/i, '').slice(0, 100) + '.pdf'
-      writeIn(dir, name, (dest) => writeFileSync(dest, f.data, { flag: 'wx' }))
+    for (const f of pdfs) writeIn(dir, `${safeName(f.name.replace(/\.pdf$/i, ''))}.pdf`, (dest) => writeFileSync(dest, f.data, { flag: 'wx' }))
+    return pdfs.length
+  }
+  const pdfToast = (b: Mailbox, n: number) => n && toast('success', `${n} PDF ${n > 1 ? 'enregistrés' : 'enregistré'} depuis ${domainOf(b.user)}`)
+
+  async function imapPdfs(b: Mailbox) {
+    let n = 0
+    try {
+      await withImap(login(b), (c) =>
+        collectNewPdfs(c, b.cursor, (to, from, pdfs) => {
+          if (b.autoPdf && !db.hiddenSenders.includes(from)) n += savePdfs(b, to, pdfs)
+        }, (cur) => {
+          b.cursor = cur
+          saver.schedule()
+        }),
+      )
+    } finally {
+      pdfToast(b, n)
     }
   }
-  let checkingPdf = false
-  const refused = new WeakSet<Mailbox>() // mot de passe refusé : plus d'essai automatique, l'hébergeur pourrait bloquer la boîte
-  async function checkNewPdfs() {
-    if (checkingPdf) return
-    checkingPdf = true
+
+  // Resend ne garde les mails que 30 jours : chacun est copié dans `mail`, avec son original (.eml).
+  const saveEml = (m: { date: string; subject: string }, eml: Buffer) =>
+    writeIn(mailDir, `${safeName(`${m.date.slice(0, 10)} ${m.subject || 'Sans objet'}`)}.eml`, (dest) => writeFileSync(dest, eml, { flag: 'wx' }))
+  /** shortcut: la liste des mails reste dans db.json, à sortir dans son propre fichier au-delà de 10 000 mails. */
+  function keep(m: Omit<StoredMail, 'uid' | 'file'>, eml?: Buffer) {
+    db.messages.push({ ...m, uid: (db.messages.at(-1)?.uid ?? 0) + 1, file: eml && saveEml(m, eml) })
+    saver.schedule()
+  }
+  async function copyNew(b: Mailbox) {
+    let n = 0
     try {
-      for (const b of db.mailboxes.filter((x) => x.autoPdf && !refused.has(x))) {
-        let n = 0
-        try {
-          await withImap(login(b), (c) =>
-            collectNewPdfs(c, b.cursor, (to, from, pdfs) => {
-              if (!b.autoPdf || db.hiddenSenders.includes(from)) return
-              savePdfs(b, to, pdfs)
-              n += pdfs.length
-            }, (cur) => {
-              b.cursor = cur
-              saver.schedule()
-            }),
-          )
-        } catch (e) {
-          // Panne réseau : on réessaie au prochain passage, le repère n'a pas avancé.
-          console.warn(`PDF automatiques (${domainOf(b.user)}) : ${(e as Error).message}`)
-          if (/mot de passe/i.test((e as Error).message)) {
-            refused.add(b)
-            toast('error', `PDF automatiques en pause : mot de passe refusé pour ${domainOf(b.user)}`)
-          }
-        }
-        if (n) toast('success', `${n} PDF ${n > 1 ? 'enregistrés' : 'enregistré'} depuis ${domainOf(b.user)}`)
+      for await (const m of incoming(account(b), new Set(db.messages.map((x) => x.id)))) {
+        if (!db.mailboxes.includes(b)) return // déconnectée pendant la copie
+        const p = m.eml && (await PostalMime.parse(m.eml).catch(() => undefined))
+        const from = p?.from ?? addressParser(m.from)[0]
+        const people = [...(p?.to ?? []), ...(p?.cc ?? []), ...m.to.flatMap((x) => addressParser(x))].flatMap((a) => a.group ?? [a])
+        const to = [...new Set(people.map((a) => a.address?.toLowerCase() ?? ''))].filter(isEmail)
+        const pdfs = p ? pdfsIn(p) : []
+        const mail = { id: m.id, from: from?.address?.toLowerCase() ?? '', fromName: from?.name || undefined, to, subject: m.subject, date: m.date, seen: false, pdf: pdfs.length > 0 }
+        // Un compte Resend peut servir plusieurs domaines : le réglage est celui du domaine destinataire.
+        const box = db.mailboxes.find((x) => x.domainId && x.autoPdf && to.some((a) => domainOf(a) === domainOf(x.user)))
+        if (box && !db.hiddenSenders.includes(mail.from)) n += savePdfs(box, to, pdfs)
+        keep(mail, m.eml)
       }
     } finally {
-      checkingPdf = false
+      pdfToast(b, n)
     }
   }
-  const pdfTimer = setInterval(() => void checkNewPdfs(), 5 * 60_000)
-  const pdfFirst = setTimeout(() => void checkNewPdfs(), 10_000)
+  let syncing: Promise<unknown> = Promise.resolve()
+  /** Un passage à la fois : deux en même temps copieraient les mêmes mails. */
+  function sync(b: Mailbox) {
+    const run = syncing.then(() => copyNew(b))
+    syncing = run.catch(() => {})
+    return run
+  }
+  function stored(domain: string, address?: string): MailMessage[] {
+    const mine = (a: string) => (address ? a === address.toLowerCase() : domainOf(a) === domain)
+    return db.messages
+      .filter((m) => !m.gone && (m.sent ? mine(m.from) : m.to.some(mine)))
+      .map(({ id, file, gone, ...m }) => ({ ...m, folder: 'INBOX', spam: false }))
+      .sort((x, y) => y.date.localeCompare(x.date))
+  }
+  function storedMail(uid: number) {
+    const m = db.messages.find((x) => x.uid === uid && !x.gone)
+    if (!m) throw new Error('Mail introuvable')
+    return m
+  }
+  async function openStored(b: Mailbox, m: StoredMail) {
+    const file = m.file && join(mailDir, m.file)
+    if (file && existsSync(file)) return PostalMime.parse(readFileSync(file))
+    if (m.sent) throw new Error("Copie introuvable : le fichier a été enlevé de l'ordinateur")
+    const eml = await download(account(b), m.id)
+    m.file = saveEml(m, eml)
+    saver.schedule()
+    return PostalMime.parse(eml)
+  }
+
+  let checking = false
+  const refused = new WeakSet<Mailbox>() // accès refusé : plus d'essai automatique, l'hébergeur pourrait bloquer la boîte
+  async function checkMail() {
+    if (checking) return
+    checking = true
+    try {
+      for (const b of db.mailboxes.filter((x) => (x.domainId || x.autoPdf) && !refused.has(x))) {
+        try {
+          if (b.pending) await api.checkResend(domainOf(b.user))
+          else await (b.domainId ? sync(b) : imapPdfs(b))
+        } catch (e) {
+          // Panne réseau : on réessaie au prochain passage, rien n'est perdu.
+          console.warn(`Mails (${domainOf(b.user)}) : ${msg(e)}`)
+          if (isRefusal(msg(e))) {
+            refused.add(b)
+            toast('error', `Mails de ${domainOf(b.user)} en pause. ${msg(e)}`)
+          }
+        }
+      }
+    } finally {
+      checking = false
+    }
+  }
+  const mailTimer = setInterval(() => void checkMail(), 5 * 60_000)
+  const mailFirst = setTimeout(() => void checkMail(), 10_000)
 
   function track(p: Profile, ctx: BrowserContext) {
     const watch = (page: Page) =>
@@ -1014,7 +1081,7 @@ export function createCore(host: Host): Core {
           throw new Error(`Aucun serveur mail trouvé pour « ${domain} » (domaine ou connexion à vérifier)`)
         })
         // Adresse « attrape-tout » : une seule boîte pour tout le domaine, donc une seule fenêtre et une seule connexion.
-        if (mx.some((x) => /\.ionos\.[a-z.]+$/i.test(x))) return host.openMailWindow(domain, domain, IONOS_URL)
+        if (mx.some((x) => /\.ionos\.[a-z.]+$/i.test(x.exchange))) return host.openMailWindow(domain, domain, IONOS_URL)
         // shortcut: tout autre hébergeur ouvre Outlook, à compléter si un domaine passe ailleurs.
         url = OUTLOOK_URL
       }
@@ -1022,22 +1089,59 @@ export function createCore(host: Host): Core {
       host.openMailWindow(m!.id, email, url)
     },
 
-    async copyMailboxPassword(domain) {
-      let b = db.mailboxes.find((x) => domainOf(x.user) === domain)
-      if (!b) {
-        b = { user: `*@${domain}`, passwordEnc: host.seal(newMailPassword()), autoPdf: false, pending: true }
-        db.mailboxes.push(b)
-        push()
-        saver.flush() // sur le disque avant d'être collé chez IONOS : personne d'autre ne le connaît
+    async connectResend(domain, key) {
+      const passwordEnc = key ? host.seal(key) : db.mailboxes.find((x) => x.domainId)?.passwordEnc
+      if (!passwordEnc) throw new Error('Collez votre clé Resend')
+      const old = boxOf(domain)
+      const b: Mailbox = { user: `*@${domain}`, passwordEnc, autoPdf: old?.autoPdf ?? false, pending: true }
+      b.domainId = await registerDomain(account(b), domain)
+      if (old?.domainId === b.domainId) {
+        // Même compte, nouvelle clé : elle vaut aussi pour ses autres domaines.
+        b.pending = old.pending
+        for (const x of db.mailboxes.filter((x) => x.passwordEnc === old.passwordEnc)) {
+          x.passwordEnc = passwordEnc
+          refused.delete(x)
+        }
       }
-      host.copyText(passwordOf(b))
+      db.mailboxes = [...db.mailboxes.filter((x) => domainOf(x.user) !== domain), b]
+      push()
     },
+    async checkResend(domain, verify) {
+      const b = boxOf(domain)
+      if (!b?.domainId) throw new Error('Boîte mail non connectée')
+      const s = await domainSetup(account(b), b.domainId, domain, verify)
+      const ours = s.records.find((r) => r.type === 'MX' && r.name === '@')
+      const mx = await host.resolveMx(domain, true).catch(() => [])
+      // Un ancien serveur mail aussi prioritaire que celui de Resend garderait une partie des mails.
+      const oldMx = mx.filter((x) => x.exchange.toLowerCase() !== ours?.value.replace(/\.$/, '').toLowerCase() && x.priority <= (ours?.priority ?? 10)).map((x) => x.exchange)
+      const ready = s.ready && !oldMx.length
+      if (ready && b.pending && boxOf(domain) === b) {
+        b.pending = undefined
+        db.settings.mailDomain = domain
+        push()
+        toast('success', `${domain} est prêt : ses adresses reçoivent et envoient des mails`)
+      }
+      return { ...s, ready, oldMx }
+    },
+    async sendMail(domain, draft) {
+      const b = mailbox(domain)
+      if (!b.domainId) throw new Error("L'envoi demande un domaine relié à Resend")
+      if (domainOf(draft.from) !== domain) throw new Error(`L'expéditeur doit être une adresse @${domain}`)
+      const { from, to, subject, text } = draft
+      const origin = draft.reply && (await openStored(b, storedMail(draft.reply.uid)).catch(() => undefined))
+      const thread = `${origin?.references ?? ''} ${origin?.messageId ?? ''}`.match(/<[^<>\s]+>/g)?.slice(-20)
+      const headers = thread && { 'In-Reply-To': thread.at(-1)!, References: thread.join(' ') }
+      // Même brouillon, même texte : un nouvel essai après une coupure n'envoie pas deux fois.
+      const id = await send(account(b), { from, to, subject, text, headers }, createHash('sha256').update(JSON.stringify(draft)).digest('hex'))
+      if (db.messages.some((m) => m.id === id)) return
+      const date = nowIso()
+      keep({ id, from, to, subject, date, seen: true, pdf: false, sent: true }, toEml({ from, to, subject, date, body: text }))
+    },
+    copyMailboxPassword: async (domain) => host.copyText(secretOf(mailbox(domain))),
     async connectMailbox({ user, password }) {
       const domain = domainOf(user)
-      const old = db.mailboxes.find((x) => domainOf(x.user) === domain)
-      const passwordEnc = password ? host.seal(password) : old?.passwordEnc
-      if (!passwordEnc) throw new Error("Copiez d'abord le mot de passe de la boîte")
-      const b: Mailbox = { user, passwordEnc, autoPdf: old?.autoPdf ?? false, cursor: old?.user === user ? old.cursor : undefined }
+      const old = boxOf(domain)
+      const b: Mailbox = { user, passwordEnc: host.seal(password), autoPdf: old?.autoPdf ?? false, cursor: old?.user === user ? old.cursor : undefined }
       await withImap(login(b), async () => {})
       db.mailboxes = [...db.mailboxes.filter((x) => domainOf(x.user) !== domain), b]
       db.settings.mailDomain = domain
@@ -1050,27 +1154,59 @@ export function createCore(host: Host): Core {
     async setAutoPdf(domain, on) {
       const b = mailbox(domain)
       // Repère posé à l'activation : seuls les mails suivants comptent.
-      if (on && !b.autoPdf) await withImap(login(b), (c) => collectNewPdfs(c, undefined, () => {}, (cur) => { b.cursor = cur }))
+      if (on && !b.autoPdf && b.domainId) await sync(b)
+      else if (on && !b.autoPdf) await withImap(login(b), (c) => collectNewPdfs(c, undefined, () => {}, (cur) => { b.cursor = cur }))
       b.autoPdf = on
       push()
     },
     async listMessages(domain, address) {
       const b = mailbox(domain)
-      const all = await withImap(login(b), (c) => listMessages(c, address))
-      refused.delete(b)
-      return all.filter((m) => !db.hiddenSenders.includes(m.from)).slice(0, 200)
+      const shown = (all: MailMessage[]) => all.filter((m) => !db.hiddenSenders.includes(m.from)).slice(0, 200)
+      if (!b.domainId) {
+        const list = shown(await withImap(login(b), (c) => listMessages(c, address)))
+        refused.delete(b)
+        return { list }
+      }
+      try {
+        await sync(b)
+        refused.delete(b)
+        return { list: shown(stored(domain, address)) }
+      } catch (e) {
+        return { list: shown(stored(domain, address)), error: msg(e) } // hors connexion, les mails déjà copiés restent lisibles
+      }
     },
-    readMessage: async (domain, ref) => withImap(login(mailbox(domain)), (c) => readMessage(c, ref)),
+    async readMessage(domain, ref) {
+      const b = mailbox(domain)
+      if (!b.domainId) return withImap(login(b), (c) => readMessage(c, ref))
+      const m = storedMail(ref.uid)
+      const content = contentOf(await openStored(b, m))
+      m.seen = true
+      saver.schedule()
+      return content
+    },
     async mailAction(domain, action, refs) {
       const b = mailbox(domain)
       let n = refs.length
+      if (b.domainId) {
+        if (action === 'pdf') n = 0
+        for (const m of refs.map((r) => storedMail(r.uid))) {
+          if (action === 'seen') m.seen = true
+          else if (action === 'pdf') n += savePdfs(b, m.to, pdfsIn(await openStored(b, m)))
+          else {
+            // L'entrée reste, pour ne pas recopier le mail depuis Resend.
+            if (m.file && existsSync(join(mailDir, m.file))) await host.trashItem(join(mailDir, m.file))
+            m.gone = true
+          }
+          saver.schedule()
+        }
+        return n
+      }
       await withImap(login(b), async (c) => {
         if (action === 'seen') return markSeen(c, refs)
         if (action === 'trash') return trash(c, refs)
         n = 0
         await collectPdfs(c, refs, (to, _from, pdfs) => {
-          savePdfs(b, to, pdfs)
-          n += pdfs.length
+          n += savePdfs(b, to, pdfs)
         })
       })
       return n
@@ -1085,10 +1221,10 @@ export function createCore(host: Host): Core {
       host.openPath(mailPdfDir)
     },
 
-    checkNewPdfs,
+    checkMail,
     async shutdown() {
-      clearInterval(pdfTimer)
-      clearTimeout(pdfFirst)
+      clearInterval(mailTimer)
+      clearTimeout(mailFirst)
       stopScheduler()
       for (const rt of runtimes.values()) rt.abort?.abort()
       await Promise.race([Promise.all([...runtimes.values()].map((rt) => rt.ctx?.close().catch(() => {}))), sleep(5000)])

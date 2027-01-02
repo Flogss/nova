@@ -1,4 +1,4 @@
-import { resolveMx } from 'node:dns/promises'
+import { Resolver, resolve4, resolveMx, resolveNs } from 'node:dns/promises'
 import { app, BrowserWindow, clipboard, dialog, Menu, screen, session, shell, type IpcMainInvokeEvent } from 'electron'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -112,7 +112,21 @@ const host: Host = {
     mails.set(id, w)
     void w.loadURL(url)
   },
-  resolveMx: async (d) => (await resolveMx(d)).map((r) => r.exchange),
+  async resolveMx(d, fresh) {
+    // Les caches DNS gardent l'ancien réglage jusqu'à une heure : on demande aux serveurs du domaine eux-mêmes.
+    const ns = fresh ? await resolveNs(d).catch(() => []) : []
+    const ips = (await Promise.all(ns.slice(0, 2).map((n) => resolve4(n).catch(() => [])))).flatMap((x) => x.slice(0, 1))
+    if (ips.length) {
+      const direct = new Resolver({ timeout: 3000, tries: 1 })
+      direct.setServers(ips)
+      try {
+        return await direct.resolveMx(d)
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === 'ENODATA') return [] // plus aucun serveur mail ; sinon, réseau qui bloque ces demandes
+      }
+    }
+    return resolveMx(d)
+  },
   copyText: (t) => clipboard.writeText(t),
   openPath: (p) => void shell.openPath(p),
   openUrl: (u) => void shell.openExternal(u),

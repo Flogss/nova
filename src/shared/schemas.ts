@@ -151,15 +151,38 @@ export const MailAccountZ = z.object({
   createdAt: z.string(),
 })
 
-/** Boîte IONOS lue par l'app (en général l'attrape-tout `*@domaine`). Une par domaine. */
+/** Mails d'un domaine : par Resend (`domainId`), ou par une boîte IONOS lue en IMAP. Une entrée par domaine. */
 export const MailboxZ = z.object({
+  /** `*@domaine` : toutes les adresses du domaine. */
   user: z.string(),
+  /** Clé Resend, ou mot de passe de la boîte IONOS. */
   passwordEnc: z.string(),
   /** Enregistre tout seul les PDF des nouveaux mails. */
   autoPdf: z.boolean(),
-  /** Mot de passe créé par l'app, boîte pas encore créée ou vérifiée chez IONOS. */
+  /** Identifiant du domaine chez Resend. */
+  domainId: z.string().optional(),
+  /** Domaine pas encore validé par Resend. */
   pending: z.boolean().optional(),
   cursor: z.object({ uidValidity: z.string(), lastUid: z.number() }).optional(),
+})
+
+/** Mail passé par Resend, copié sur l'ordinateur (Resend ne garde que 30 jours). */
+export const StoredMailZ = z.object({
+  uid: z.number().int().positive(),
+  /** Identifiant chez Resend. */
+  id: z.string(),
+  from: z.string(),
+  fromName: z.string().optional(),
+  to: z.array(z.string()),
+  subject: z.string(),
+  date: z.string(),
+  seen: z.boolean(),
+  pdf: z.boolean(),
+  sent: z.boolean().optional(),
+  /** Original (.eml) dans le dossier `mail`. Absent : reçu au-delà de la limite gratuite. */
+  file: z.string().optional(),
+  /** Mis à la corbeille ; l'entrée reste pour ne pas le recopier. */
+  gone: z.boolean().optional(),
 })
 
 export const SettingsZ = z.object({
@@ -191,6 +214,7 @@ export const DbFileZ = z.object({
   mails: z.array(MailAccountZ).default([]),
   mailboxes: z.array(MailboxZ).default([]),
   hiddenSenders: z.array(z.string()).default([]),
+  messages: z.array(StoredMailZ).default([]),
 })
 
 // ---------- Entrées IPC (frontière de confiance renderer → main) ----------
@@ -268,8 +292,8 @@ export const MailInputZ = z.object({
 })
 
 const Address = z.string().trim().toLowerCase().max(254).refine(isEmail, 'Adresse mail invalide')
-/** Sans mot de passe : celui que l'app a créé. */
-export const MailboxInputZ = z.object({ user: Address, password: z.string().min(1).max(256).optional() })
+export const MailboxInputZ = z.object({ user: Address, password: z.string().min(1).max(256) })
+export const ResendKeyZ = z.string().trim().regex(/^re_[\w-]{8,200}$/, "Ce n'est pas une clé Resend complète : elle commence par « re_ »")
 /** `profileId: null` délie l'adresse. */
 export const MailPatchZ = z.object({ profileId: z.string().nullable().optional(), note: z.string().trim().max(120).optional() })
 export const MailDomainZ = z.string().min(1).max(253)
@@ -277,6 +301,16 @@ export const MailAddressZ = Address
 export const MailRefZ = z.object({ folder: z.string().min(1).max(200), uid: z.number().int().positive() })
 export const MailRefsZ = z.array(MailRefZ).min(1).max(400)
 export const MailActionZ = z.enum(['seen', 'trash', 'pdf'])
+export const MailDraftZ = z.object({
+  /** Le même pour un nouvel essai : le mail ne part qu'une fois. */
+  id: z.uuid(),
+  from: Address,
+  to: z.array(Address).min(1, 'Indiquez un destinataire').max(10, '10 destinataires au plus'),
+  subject: z.string().max(250, 'Objet trop long').transform((s) => s.replace(/\s+/g, ' ').trim()),
+  text: z.string().trim().min(1, 'Le mail est vide').max(100_000, 'Mail trop long'),
+  /** Mail auquel on répond. */
+  reply: MailRefZ.optional(),
+})
 
 /** Nom d'un document de profil : un simple nom de fichier, jamais un chemin. */
 export const DocNameZ = z.string().min(1).max(255).refine((n) => !/[\\/]/.test(n) && !n.startsWith('.'), 'Nom de document invalide')

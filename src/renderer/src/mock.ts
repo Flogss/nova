@@ -12,7 +12,7 @@ import { resolveSite } from '../../shared/presets'
 import { applyProfilePatch, autoSettings, expectedChecks, makeProfile, pickWindow, tetherSource } from '../../shared/profile'
 import { parseProxyList } from '../../shared/proxyparse'
 import { mulberry32, uniqueSeed } from '../../shared/random'
-import { MailInputZ } from '../../shared/schemas'
+import { MailDraftZ, MailInputZ, ResendKeyZ } from '../../shared/schemas'
 import { computeScore } from '../../shared/score'
 import { computeDashboard } from '../../shared/stats'
 
@@ -148,7 +148,7 @@ export function createMockApi(): Api {
     own('arthur.dupont', 90, 'bf', 'Boutique'), own('carotte22', 80), own('marie.durand', 70, 'cu'), own('livraisons', 60, undefined, 'Colis'),
     { id: 'ml-1', email: 'contact.demo@outlook.example', note: 'Boîte commune', createdAt: new Date(now - 2 * DAY).toISOString() },
   ]
-  const mailboxes: AppState['mailboxes'] = [{ user: '*@mondomaine.example', domain: 'mondomaine.example', autoPdf: false }]
+  const mailboxes: AppState['mailboxes'] = [{ user: '*@mondomaine.example', domain: 'mondomaine.example', autoPdf: false, resend: true }]
   const hiddenSenders: string[] = []
   // [heures, expéditeur, adresse, destinataire, objet, PDF, lu, spam]
   const demoMails: [number, string, string, string, string, boolean?, boolean?, boolean?][] = [
@@ -167,6 +167,8 @@ export function createMockApi(): Api {
     [170, 'Librairie du Port', 'newsletter@librairieduport.example', 'marie.durand', 'Nos coups de cœur de l’hiver', false, true],
     [400, 'Studio Lagune', 'bonjour@lagune.example', 'carotte22', 'Conditions générales mises à jour', false, true],
   ]
+  const sentText = new Map<number, string>() // textes des mails envoyés
+  let dnsChecks = 0
   let inbox: MailMessage[] = demoMails.map(([h, fromName, from, to, subject, pdf = false, seen = false, spam = false], i) => ({
     folder: spam ? 'Spam' : 'INBOX', uid: i + 1, spam, seen, pdf, from, fromName: fromName || undefined, to: [`${to}@mondomaine.example`], subject, date: new Date(now - h * HOUR).toISOString(),
   }))
@@ -670,20 +672,57 @@ export function createMockApi(): Api {
       if (i >= 0) mails.splice(i, 1)
       push()
     },
-    async copyMailboxPassword(domain) {
-      if (!mailboxes.some((b) => b.domain === domain)) mailboxes.push({ user: `*@${domain}`, domain, autoPdf: false, pending: true })
+    async connectResend(domain, key) {
+      await sleep(700)
+      const r = ResendKeyZ.optional().safeParse(key)
+      if (!r.success) throw new Error(r.error.issues[0].message)
+      // Démo : la clé « re_refusee_demo » montre le refus.
+      if (key === 're_refusee_demo') throw new Error('Clé Resend refusée : copiez-la de nouveau, ou créez-en une autre')
+      const i = mailboxes.findIndex((b) => b.domain === domain)
+      if (i < 0) mailboxes.push({ user: `*@${domain}`, domain, autoPdf: false, pending: true, resend: true })
+      dnsChecks = 0
       push()
     },
+    async checkResend(domain) {
+      await sleep(400)
+      // Démo : le domaine est validé peu à peu, puis prêt.
+      const step = ++dnsChecks
+      const ready = step > 5
+      if (ready) {
+        for (const b of mailboxes) if (b.domain === domain) b.pending = undefined
+        settings.mailDomain = domain
+        push()
+        toast('success', `${domain} est prêt : ses adresses reçoivent et envoient des mails`)
+      }
+      return {
+        ready, link: domain.startsWith('main') ? undefined : 'https://example.com/', oldMx: step > 4 ? [] : ['mx00.ancien.example', 'mx01.ancien.example'],
+        records: [
+          { type: 'MX', name: 'send', value: 'feedback-smtp.eu-west-1.amazonses.com', priority: 10, ok: step > 1 },
+          { type: 'TXT', name: 'send', value: 'v=spf1 include:amazonses.com ~all', ok: step > 1 },
+          { type: 'TXT', name: 'resend._domainkey', value: 'p=MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDsc4Lh8xilsngyKEgN2S84', ok: step > 2 },
+          { type: 'MX', name: '@', value: 'inbound-smtp.eu-west-1.amazonaws.com', priority: 10, ok: step > 3 },
+        ],
+      }
+    },
+    async sendMail(_domain, draft) {
+      const r = MailDraftZ.safeParse(draft)
+      if (!r.success) throw new Error(r.error.issues[0].message)
+      await sleep(700)
+      const { from, to, subject, text } = r.data
+      const uid = Math.max(...inbox.map((m) => m.uid), ...sentText.keys()) + 1
+      sentText.set(uid, text)
+      inbox = [{ folder: 'INBOX', uid, from, to, subject, date: nowIso(), seen: true, spam: false, pdf: false, sent: true }, ...inbox]
+    },
+    async copyMailboxPassword() {},
     async connectMailbox({ user, password }) {
       const domain = user.trim().toLowerCase().split('@')[1]
       if (!domain) throw new Error('Adresse mail invalide')
       await sleep(900)
       const old = mailboxes.find((b) => b.domain === domain)
-      if (!password && !old) throw new Error("Copiez d'abord le mot de passe de la boîte")
       // Démo : le mot de passe « refus » montre l'écran d'échec.
       if (password === 'refus') throw new Error('Connexion refusée par le serveur mail : adresse ou mot de passe incorrect')
       if (old) mailboxes.splice(mailboxes.indexOf(old), 1)
-      mailboxes.push({ user: user.trim(), domain, autoPdf: false })
+      mailboxes.push({ user: user.trim(), domain, autoPdf: false, resend: false })
       settings.mailDomain = domain
       push()
     },
@@ -698,13 +737,21 @@ export function createMockApi(): Api {
     },
     listMessages: async (domain, address) => (
       await sleep(500),
-      structuredClone(inbox.filter((m) => m.to[0].endsWith(`@${domain}`) && (!address || m.to.includes(address.toLowerCase())) && !hiddenSenders.includes(m.from)))
+      {
+        list: structuredClone(
+          inbox.filter((m) => {
+            const mine = m.sent ? [m.from] : m.to
+            return mine[0].endsWith(`@${domain}`) && (!address || mine.includes(address.toLowerCase())) && !hiddenSenders.includes(m.from)
+          }),
+        ),
+      }
     ),
     async readMessage(_domain, ref) {
       const m = inbox.find(inRefs([ref]))
       if (!m) throw new Error('Mail introuvable')
       await sleep(250)
       m.seen = true
+      if (m.sent) return { text: sentText.get(m.uid), attachments: [] }
       if (m.uid === 10) return { text: 'Bonjour,\n\nPouvez-vous me dire si l’article est encore disponible ?\n\nMerci,\nCamille', attachments: [] }
       const html = `<div style="max-width:560px;margin:24px auto;font-family:Helvetica,Arial,sans-serif;font-size:15px;line-height:1.55;color:#222"><h2 style="font-size:20px">${m.subject}</h2><p>Bonjour,</p><p>Merci pour votre confiance. Vous trouverez le détail ci-dessous.</p><p><a href="https://example.com/" style="display:inline-block;background:#222;color:#fff;padding:10px 18px;border-radius:6px;text-decoration:none">Voir le détail</a></p><p style="color:#777;font-size:13px">${m.fromName ?? m.from}</p></div>`
       return { html, attachments: m.pdf ? ['document.pdf'] : [] }

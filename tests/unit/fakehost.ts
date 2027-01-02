@@ -18,7 +18,7 @@ export function fakeHost(dataDir: string) {
     copyText: (t) => { copied.push(t) }, openPath: () => {}, openUrl: () => {}, popupMenu: () => {},
     openFiles: async () => picked.splice(0), trashItem: async (p) => { trashed.push(p) },
     openSheetWindow: (id) => { opened.push(`sheet:${id}`) }, openMailWindow: (id, _title, url) => { opened.push(`mail:${id}:${url}`) },
-    resolveMx: async (d) => { if (d === 'maboite.example') return ['mx00.ionos.fr']; throw new Error('ENOTFOUND') },
+    resolveMx: async (d) => { if (d === 'maboite.example') return [{ exchange: 'mx00.ionos.fr', priority: 10 }]; throw new Error('ENOTFOUND') },
   }
   return { host, events, picked, trashed, opened, copied }
 }

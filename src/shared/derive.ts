@@ -72,6 +72,9 @@ export function webmailOf(domain: string) {
   return undefined
 }
 
+/** Mot de passe ou clé refusés : inutile de réessayer sans les changer. */
+export const isRefusal = (message: string) => /mot de passe|clé resend/i.test(message)
+
 /** Adresses à ajouter depuis une liste collée : complétées par le domaine, sans celles déjà connues. Une entrée invalide refuse toute la liste. */
 export function newMails(input: MailInput, mails: { email: string }[], profiles: Pick<Profile, 'identity'>[]): string[] {
   const items = input.emails.split(/[\n,;]+/).map((x) => x.trim()).filter(Boolean)

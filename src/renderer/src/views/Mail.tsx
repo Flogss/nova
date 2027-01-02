@@ -1,11 +1,11 @@
 import { useRef, useState } from 'react'
-import { ChevronDown, Copy, ExternalLink, IdCard, Inbox, Mail, Plus, Settings2, Trash2 } from 'lucide-react'
+import { ChevronDown, Copy, ExternalLink, IdCard, Inbox, Mail, PenLine, Plus, Settings2, Trash2 } from 'lucide-react'
 import type { AppState } from '../../../shared/types'
 import { GMAIL_URL } from '../../../shared/constants'
 import { webmailOf } from '../../../shared/derive'
 import { api, run } from '../api'
 import { Blank, Messages, Tile, useInbox, type Address } from '../features/Inbox'
-import { MailSettingsModal, NewAddressesModal, copyText } from '../features/MailForms'
+import { ComposeModal, MailSettingsModal, NewAddressesModal, copyText } from '../features/MailForms'
 import { MailSetup } from '../features/MailSetup'
 import { Button, IconButton, PageHeader, cx, type ConfirmOpts } from '../ui'
 
@@ -13,18 +13,19 @@ const domainOf = (a: Address) => a.email.split('@')[1].toLowerCase()
 const titleOf = (a: Address) => a.email + (a.note ? ` (${a.note})` : '')
 
 /**
- * Boîte mail d'un domaine à soi : adresses à gauche, mails au milieu, lecture à droite.
- * Une seule boîte IONOS (`*@domaine`) reçoit toutes les adresses. Avant sa connexion : la mise en route.
+ * Mails d'un domaine à soi : adresses à gauche, mails au milieu, lecture à droite.
+ * Resend reçoit et envoie pour tous les noms du domaine (ou une boîte IONOS, en lecture). Avant la connexion : la mise en route.
  */
 export function MailView({ state, onOpenSheet, onConfirm }: { state: AppState; onOpenSheet: (id: string) => void; onConfirm: (o: ConfirmOpts) => void }) {
   const [selected, setSelected] = useState('') // adresse en minuscules ; '' : tous les mails
-  const [modal, setModal] = useState<'new' | 'settings'>()
+  const [modal, setModal] = useState<'new' | 'settings' | 'compose'>()
   const domain = state.settings.mailDomain ?? state.mailboxes[0]?.domain ?? ''
   const box = state.mailboxes.find((b) => b.domain === domain)
   const connected = state.mailboxes.filter((b) => !b.pending).map((b) => b.domain)
   const ready = connected.includes(domain)
-  const wasReady = useRef('') // domaine déjà connecté ici : une fois déconnecté, sa boîte existe toujours chez IONOS
-  if (ready) wasReady.current = domain
+  const sends = ready && !!box?.resend
+  const wasImap = useRef('') // boîte IONOS connectée ici : une fois déconnectée, elle existe toujours
+  if (ready && !sends) wasImap.current = domain
 
   const byId = new Map(state.profiles.map((p) => [p.id, p]))
   const addresses: Address[] = [
@@ -43,8 +44,13 @@ export function MailView({ state, onOpenSheet, onConfirm }: { state: AppState; o
       <PageHeader eyebrow="Espace de travail" title="Mail">
         {ready && <IconButton icon={Settings2} label="Réglages du mail" className="size-[34px]" onClick={() => setModal('settings')} />}
         {domain && (
-          <Button variant={ready ? 'brand' : 'ghost'} icon={Plus} onClick={() => setModal('new')}>
+          <Button variant={ready && !sends ? 'brand' : 'ghost'} icon={Plus} onClick={() => setModal('new')}>
             Nouvelle adresse
+          </Button>
+        )}
+        {sends && (
+          <Button variant="brand" icon={PenLine} onClick={() => setModal(mine.length ? 'compose' : 'new')}>
+            Écrire
           </Button>
         )}
       </PageHeader>
@@ -53,7 +59,7 @@ export function MailView({ state, onOpenSheet, onConfirm }: { state: AppState; o
         {(addresses.length > 0 || connected.length > 0) && (
           <nav aria-label="Adresses" className="w-[200px] min-[1200px]:w-[224px] shrink-0 flex flex-col bg-black/20 border-r border-white/7">
             <div className="h-16 shrink-0 px-4 flex items-center gap-2.5 border-b border-white/7">
-              <span className={cx('size-2 shrink-0 rounded-full', !ready ? 'bg-t3' : inbox.error ? 'bg-danger' : 'bg-ok')} title={!ready ? 'Boîte à connecter' : inbox.error || 'Boîte connectée'} />
+              <span className={cx('size-2 shrink-0 rounded-full', !ready ? 'bg-t3' : inbox.error ? 'bg-danger' : 'bg-ok')} title={!ready ? 'Mise en route à terminer' : inbox.error || 'Domaine connecté'} />
               {connected.length > (ready ? 1 : 0) ? (
                 <div className="relative min-w-0 flex-1">
                   <select
@@ -111,9 +117,9 @@ export function MailView({ state, onOpenSheet, onConfirm }: { state: AppState; o
           {elsewhere ? (
             <Webmail key={current!.key} a={current!} />
           ) : ready ? (
-            <Messages key={`${domain} ${address}`} domain={domain} address={address} addresses={addresses} inbox={inbox} />
+            <Messages key={`${domain} ${address}`} domain={domain} address={address} addresses={addresses} inbox={inbox} resend={sends} />
           ) : (
-            <MailSetup key={domain} domain={domain} pending={!!box?.pending} created={wasReady.current === domain} />
+            <MailSetup key={domain} domain={domain} pending={!!box?.pending} known={state.mailboxes.some((b) => b.resend && b.domain !== domain)} imap={wasImap.current === domain} />
           )}
         </section>
       </div>
@@ -121,10 +127,18 @@ export function MailView({ state, onOpenSheet, onConfirm }: { state: AppState; o
       <NewAddressesModal
         open={modal === 'new'}
         domain={domain}
-        warning={!ready ? `À lire ici une fois la boîte de ${domain} connectée.` : box?.user.startsWith('*@') ? undefined : `La boîte connectée ne reçoit que ${box?.user}. Pour recevoir tous les noms, connectez *@${domain}.`}
+        warning={!ready ? `Utilisable une fois la mise en route de ${domain} terminée.` : box?.user.startsWith('*@') ? undefined : `La boîte connectée ne reçoit que ${box?.user}. Pour recevoir tous les noms, connectez *@${domain}.`}
         state={state}
         onClose={() => setModal(undefined)}
         onCreated={(emails) => setSelected(emails.length === 1 ? emails[0].toLowerCase() : '')}
+      />
+      <ComposeModal
+        open={modal === 'compose'}
+        domain={domain}
+        from={address || (mine[0]?.email.toLowerCase() ?? '')}
+        addresses={mine.map((a) => a.email.toLowerCase())}
+        onClose={() => setModal(undefined)}
+        onSent={() => void inbox.refresh(true)}
       />
       <MailSettingsModal open={modal === 'settings'} domain={domain} state={state} onClose={() => setModal(undefined)} onConfirm={onConfirm} />
     </div>

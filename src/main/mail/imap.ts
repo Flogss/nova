@@ -1,6 +1,7 @@
 import { ImapFlow, type FetchMessageObject, type MessageStructureObject } from 'imapflow'
 import PostalMime from 'postal-mime'
 import type { MailContent, MailMessage, MailRef } from '../../shared/types'
+import { contentOf, isPdf, pdfsIn, type Pdf } from './mime'
 
 export interface ImapServer { host: string; port: number; secure: boolean }
 export interface ImapLogin extends ImapServer { user: string; pass: string }
@@ -35,7 +36,6 @@ async function inFolder<T>(c: ImapFlow, folder: string, fn: () => Promise<T>): P
 }
 
 const special = async (c: ImapFlow, use: string) => (await c.list()).find((f) => f.specialUse === use)?.path
-const isPdf = (type = '', name = '') => type.toLowerCase() === 'application/pdf' || /\.pdf$/i.test(name)
 const hasPdf = (n?: MessageStructureObject): boolean =>
   !!n && (isPdf(n.type, n.dispositionParameters?.filename ?? n.parameters?.name) || (n.childNodes ?? []).some(hasPdf))
 
@@ -72,8 +72,7 @@ export const readMessage = (c: ImapFlow, ref: MailRef): Promise<MailContent> =>
   inFolder(c, ref.folder, async () => {
     const p = await parse(c, ref.uid)
     await c.messageFlagsAdd(ref.uid, ['\\Seen'], { uid: true })
-    // <link rel="dns-prefetch"> échappe à la CSP et trahirait l'ouverture du mail : remplacé par une balise sans effet, lue pareil par le navigateur.
-    return { html: p.html?.replace(/<link\b/gi, '<basefont'), text: p.text, attachments: p.attachments.flatMap((a) => (a.filename ? [a.filename] : [])) }
+    return contentOf(p)
   })
 
 const byFolder = (refs: MailRef[]) => {
@@ -96,15 +95,6 @@ export async function trash(c: ImapFlow, refs: MailRef[]) {
     })
 }
 
-export interface Pdf { name: string; data: Buffer }
-async function pdfsOf(c: ImapFlow, uid: number): Promise<Pdf[]> {
-  const p = await parse(c, uid)
-  return p.attachments
-    .filter((a) => isPdf(a.mimeType, a.filename ?? ''))
-    .map((a) => ({ name: a.filename || 'document.pdf', data: Buffer.from(a.content as ArrayBuffer) }))
-    .filter((a) => a.data.subarray(0, 1024).includes('%PDF-')) // un vrai PDF, pas un fichier renommé
-}
-
 type OnPdfs = (to: string[], from: string, pdfs: Pdf[]) => void
 
 export async function collectPdfs(c: ImapFlow, refs: MailRef[], on: OnPdfs) {
@@ -112,7 +102,7 @@ export async function collectPdfs(c: ImapFlow, refs: MailRef[], on: OnPdfs) {
     await inFolder(c, folder, async () => {
       for (const m of await c.fetchAll(uids, FIELDS, { uid: true })) {
         const s = summary(folder, false, m)
-        if (s.pdf) on(s.to, s.from, await pdfsOf(c, m.uid))
+        if (s.pdf) on(s.to, s.from, pdfsIn(await parse(c, m.uid)))
       }
     })
 }
@@ -129,7 +119,7 @@ export const collectNewPdfs = (c: ImapFlow, cur: Cursor | undefined, on: OnPdfs,
     const fresh = (await c.fetchAll(`${cur.lastUid + 1}:*`, FIELDS, { uid: true })).filter((m) => m.uid > cur.lastUid).sort((a, b) => a.uid - b.uid)
     for (const m of fresh) {
       const s = summary('INBOX', false, m)
-      if (s.pdf) on(s.to, s.from, await pdfsOf(c, m.uid))
+      if (s.pdf) on(s.to, s.from, pdfsIn(await parse(c, m.uid)))
       save({ uidValidity, lastUid: m.uid })
     }
   })

@@ -32,11 +32,15 @@ export type MailAccount = z.infer<typeof S.MailAccountZ>
 export type MailInput = z.infer<typeof S.MailInputZ>
 export type Mailbox = z.infer<typeof S.MailboxZ>
 export type MailboxInput = z.infer<typeof S.MailboxInputZ>
+export type StoredMail = z.infer<typeof S.StoredMailZ>
+export type MailDraft = z.infer<typeof S.MailDraftZ>
 export type MailPatch = z.infer<typeof S.MailPatchZ>
 export type MailRef = z.infer<typeof S.MailRefZ>
 export type MailAction = z.infer<typeof S.MailActionZ>
-export interface MailMessage extends MailRef { from: string; fromName?: string; to: string[]; subject: string; date: string; seen: boolean; spam: boolean; pdf: boolean }
-export interface MailContent { html?: string; text?: string; attachments: string[] }
+export interface MailMessage extends MailRef { from: string; fromName?: string; to: string[]; subject: string; date: string; seen: boolean; spam: boolean; pdf: boolean; sent?: boolean }
+export interface MailContent { html?: string; text?: string; attachments: string[]; replyTo?: string }
+/** Validation du domaine par Resend. `link` : réglage en un clic ; sinon `records` à ajouter et `oldMx` à supprimer chez l'hébergeur du domaine. */
+export interface DomainSetup { ready: boolean; link?: string; records: { type: string; name: string; value: string; priority?: number; ok: boolean }[]; oldMx: string[] }
 
 /** Fichier du dossier « documents » d'un profil. */
 export interface ProfileDocument { name: string; size: number; addedAt: string }
@@ -61,8 +65,8 @@ export interface AppState {
   running: string[]
   parcels: Parcel[]
   mails: MailAccount[]
-  /** Boîtes connectées, sans leur mot de passe. */
-  mailboxes: { user: string; domain: string; autoPdf: boolean; pending?: boolean }[]
+  /** Domaines connectés, sans clé ni mot de passe. `resend` : peut aussi envoyer. */
+  mailboxes: { user: string; domain: string; autoPdf: boolean; pending?: boolean; resend: boolean }[]
   hiddenSenders: string[]
   engine: EngineInfo
   /** Contrôles après lancement en cours/terminés, par profil lancé (toast natif). */
@@ -178,14 +182,20 @@ export interface Api {
   deleteMail(id: string): Promise<void>
   /** `id` : mail de la liste, ou profil (mail de sa fiche). Domaine IONOS : fenêtre commune au domaine ; sinon profil relié, ou fenêtre à part. */
   openMail(id: string): Promise<void>
-  /** Copie le mot de passe de la boîte du domaine ; le crée la première fois. Jamais envoyé à l'écran. */
-  copyMailboxPassword(domain: string): Promise<void>
-  /** Vérifie la connexion IMAP puis garde le mot de passe chiffré. */
+  /** Ajoute le domaine au compte Resend ; il reste à le valider (`checkResend`). Sans clé : celle d'un domaine déjà relié. */
+  connectResend(domain: string, key?: string): Promise<void>
+  /** Où en est la validation du domaine ; le connecte dès qu'elle est finie. `verify` : demander une vérification tout de suite. */
+  checkResend(domain: string, verify?: boolean): Promise<DomainSetup>
+  /** Envoie depuis une adresse du domaine (Resend seulement) et garde une copie. */
+  sendMail(domain: string, draft: MailDraft): Promise<void>
+  /** Boîte IONOS : vérifie la connexion IMAP puis garde le mot de passe chiffré. */
   connectMailbox(input: MailboxInput): Promise<void>
+  /** Copie le mot de passe de la boîte IONOS, pour son webmail. Jamais envoyé à l'écran. */
+  copyMailboxPassword(domain: string): Promise<void>
   disconnectMailbox(domain: string): Promise<void>
   setAutoPdf(domain: string, on: boolean): Promise<void>
   /** Derniers mails du domaine, ou d'une seule adresse ; sans les expéditeurs masqués. */
-  listMessages(domain: string, address?: string): Promise<MailMessage[]>
+  listMessages(domain: string, address?: string): Promise<{ list: MailMessage[]; error?: string }>
   readMessage(domain: string, ref: MailRef): Promise<MailContent>
   /** Action groupée ; renvoie le nombre de mails traités, ou de PDF enregistrés. */
   mailAction(domain: string, action: MailAction, refs: MailRef[]): Promise<number>

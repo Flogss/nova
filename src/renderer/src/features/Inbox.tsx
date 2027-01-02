@@ -1,18 +1,18 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { CheckCheck, EyeOff, FileDown, MailOpen, Paperclip, RefreshCw, Trash2, WifiOff, type LucideIcon } from 'lucide-react'
+import { CheckCheck, EyeOff, FileDown, MailOpen, Paperclip, RefreshCw, Reply, Send, Trash2, WifiOff, type LucideIcon } from 'lucide-react'
 import type { MailAction, MailContent, MailMessage, MailRef, Profile } from '../../../shared/types'
-import { initialsOf } from '../../../shared/derive'
+import { initialsOf, isRefusal } from '../../../shared/derive'
 import { fmtDateTime, fmtListDate, plural } from '../../../shared/format'
 import { api, errMsg, run, toast } from '../api'
 import { Button, EASE, IconButton, cx, gradient } from '../ui'
+import { useSend } from './MailForms'
 
 /** Une adresse : celle d'une fiche de profil, ou ajoutée dans l'onglet Mail (`mailId`), profil facultatif. */
 export interface Address { key: string; email: string; profile?: Profile; note?: string; mailId?: string }
 
 const keyOf = (m: MailRef) => `${m.folder}:${m.uid}`
 const refOf = ({ folder, uid }: MailRef) => ({ folder, uid })
-export const isRefusal = (error: string) => /mot de passe/i.test(error)
 
 /** Pastille d'une adresse : couleur du profil relié, sinon grise. */
 export function Tile({ a, className }: { a: Address; className?: string }) {
@@ -45,7 +45,7 @@ export function useInbox(domain: string, address: string, hidden: string[]) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const turn = useRef(0)
-  const refused = useRef(false) // mot de passe refusé : ne pas insister chaque minute, l'hébergeur pourrait bloquer la boîte
+  const refused = useRef(false) // accès refusé : ne pas insister chaque minute, l'hébergeur pourrait bloquer la boîte
   const changes = useRef<((l: MailMessage[]) => MailMessage[])[]>([]) // faits ici depuis le début de la dernière relecture
 
   useEffect(() => void (kept = lists), [lists])
@@ -53,21 +53,22 @@ export function useInbox(domain: string, address: string, hidden: string[]) {
     const me = ++turn.current
     changes.current = []
     setBusy(!quiet)
+    let problem = ''
     try {
       for (const key of address ? [address, domain] : [domain]) {
-        const read = await api.listMessages(domain, key === domain ? undefined : key)
+        const { list: read, error = '' } = await api.listMessages(domain, key === domain ? undefined : key)
         if (turn.current !== me) return
+        problem = error
         const l = changes.current.reduce((x, f) => f(x), read)
         // Celle du domaine est la plus fraîche : les listes des autres adresses, plus vieilles, s'effacent devant elle.
         setLists((x) => (key === domain ? { [domain]: l, ...(address && { [address]: x[address] }) } : { ...x, [key]: l }))
       }
-      setError('')
-      refused.current = false
     } catch (e) {
       if (turn.current !== me) return
-      setError(errMsg(e))
-      refused.current = isRefusal(errMsg(e))
+      problem = errMsg(e)
     }
+    setError(problem)
+    refused.current = isRefusal(problem)
     setBusy(false)
   }
   useEffect(() => {
@@ -90,24 +91,26 @@ export function useInbox(domain: string, address: string, hidden: string[]) {
   const shown = (l?: MailMessage[]) => l?.filter((m) => !hidden.includes(m.from))
   const all = shown(lists[domain])
   const unread = (email?: string) => (all ?? []).filter((m) => !m.seen && !m.spam && (!email || m.to.includes(email))).length
-  return { list: address ? (shown(lists[address]) ?? all?.filter((m) => m.to.includes(address))) : all, unread, busy, error, refresh, patch }
+  return { list: address ? (shown(lists[address]) ?? all?.filter((m) => (m.sent ? m.from === address : m.to.includes(address)))) : all, unread, busy, error, refresh, patch }
 }
 
-/** Liste et lecture. `address` vide : tous les mails du domaine, avec leur destinataire. */
-export function Messages({ domain, address, addresses, inbox }: { domain: string; address: string; addresses: Address[]; inbox: ReturnType<typeof useInbox> }) {
+const replies = new Map<string, string>() // réponses pas encore envoyées, par mail
+
+/** Liste et lecture. `address` vide : tous les mails du domaine, avec leur destinataire. `resend` : on peut répondre d'ici. */
+export function Messages({ domain, address, addresses, inbox, resend }: { domain: string; address: string; addresses: Address[]; inbox: ReturnType<typeof useInbox>; resend: boolean }) {
   const { list, busy, error, refresh, patch } = inbox
   const [ticked, setTicked] = useState<Set<string>>(new Set())
   const [open, setOpen] = useState<MailMessage>()
   const [body, setBody] = useState<MailContent>()
+  const [replying, setReplying] = useState(false)
   const [acting, setActing] = useState(false)
   const reading = useRef('')
   const lastTick = useRef('')
   const owner = (emails: string[]) => addresses.find((a) => a.profile && emails.includes(a.email.toLowerCase()))?.profile
+  /** Notre adresse dans ce mail : l'expéditeur d'un mail envoyé, le destinataire d'un mail reçu. */
+  const ours = (m: MailMessage) => (m.sent ? m.from : (m.to.find((t) => (address ? t === address : t.endsWith(`@${domain}`))) ?? m.to[0]))
   /** Nom court pour ce domaine, adresse entière sinon (copie cachée, liste de diffusion). */
-  function recipient(m: MailMessage) {
-    const email = m.to.find((t) => t.endsWith(`@${domain}`)) ?? m.to[0]
-    return { name: email?.replace(`@${domain}`, '') ?? 'destinataire caché', profile: owner(m.to) }
-  }
+  const recipient = (m: MailMessage) => ({ name: ours(m)?.replace(`@${domain}`, '') ?? 'destinataire caché', profile: owner(m.sent ? [m.from] : m.to) })
   const selected = (list ?? []).filter((m) => ticked.has(keyOf(m)))
 
   async function read(m: MailMessage) {
@@ -115,6 +118,7 @@ export function Messages({ domain, address, addresses, inbox }: { domain: string
     reading.current = key
     setOpen(m)
     setBody(undefined)
+    setReplying(replies.has(`${domain} ${key}`))
     const b = await run(api.readMessage(domain, refOf(m)))
     if (b && !m.seen) patch((l) => l.map((x) => (keyOf(x) === key ? { ...x, seen: true } : x)))
     if (reading.current !== key) return // un autre mail a été ouvert entre-temps
@@ -152,7 +156,9 @@ export function Messages({ domain, address, addresses, inbox }: { domain: string
     setTicked((s) => new Set(on ? [...s, ...keys] : [...s].filter((k) => !keys.includes(k))))
   }
 
-  const trouble = error + (isRefusal(error) ? '. Si vous avez changé ce mot de passe chez IONOS, déconnectez la boîte dans les réglages du mail, puis reconnectez-la.' : '')
+  const trouble =
+    error +
+    (!isRefusal(error) ? '' : resend ? '. Elle se remplace dans les réglages du mail, en haut à droite.' : '. Si vous avez changé ce mot de passe chez IONOS, déconnectez la boîte dans les réglages du mail, puis reconnectez-la.')
   if (error && !list?.length)
     return (
       <Blank icon={WifiOff} title="Mails indisponibles" text={trouble}>
@@ -226,7 +232,7 @@ export function Messages({ domain, address, addresses, inbox }: { domain: string
             </button>
           </div>
         ) : open ? (
-          <article className="flex-1 min-h-0 flex flex-col" aria-label="Mail ouvert">
+          <article className="flex-1 min-h-0 flex flex-col overflow-y-auto" aria-label="Mail ouvert">
             <header className="shrink-0 px-5 pt-4 pb-3.5">
               <h3 className="text-[16px] leading-snug font-semibold select-text">{open.subject || '(sans objet)'}</h3>
               {/* L'adresse de l'expéditeur en entier : c'est elle qui trahit un faux mail. */}
@@ -245,12 +251,24 @@ export function Messages({ domain, address, addresses, inbox }: { domain: string
                 </div>
               )}
               <div className="mt-3 flex flex-wrap gap-2">
+                {resend && !open.sent && !replying && <Button size="sm" variant="brand" icon={Reply} disabled={!(body?.replyTo || (body && open.from))} onClick={() => setReplying(true)}>Répondre</Button>}
                 {open.pdf && <Button size="sm" icon={FileDown} disabled={acting} onClick={() => void act('pdf', [open])}>Enregistrer les PDF</Button>}
-                {open.from && <Button size="sm" icon={EyeOff} onClick={() => void hide(open.from)}>Masquer l'expéditeur</Button>}
+                {open.from && !open.sent && <Button size="sm" icon={EyeOff} onClick={() => void hide(open.from)}>Masquer l'expéditeur</Button>}
                 <Button size="sm" icon={Trash2} title="Mettre à la corbeille" disabled={acting} onClick={() => void act('trash', [open])}>Corbeille</Button>
               </div>
             </header>
             {body ? <Body key={keyOf(open)} body={body} profileId={owner(open.to)?.id} /> : <div className="flex-1 mx-3 mb-3 rounded-[10px] bg-white/6 pulse-dot" />}
+            {body && replying && !open.sent && (
+              <Answer
+                key={`reply ${keyOf(open)}`}
+                domain={domain}
+                mail={open}
+                from={ours(open)}
+                to={body.replyTo || open.from}
+                onClose={() => setReplying(false)}
+                onSent={() => void refresh(true)}
+              />
+            )}
           </article>
         ) : (
           <p className="m-auto text-[13px] text-t3">Choisissez un mail à lire</p>
@@ -260,7 +278,56 @@ export function Messages({ domain, address, addresses, inbox }: { domain: string
   )
 }
 
-/** `to` : destinataire affiché (vue de tout le domaine). `ticking` : un clic coche au lieu d'ouvrir. */
+/** Réponse écrite sous le mail. Fermée sans envoyer, elle revient avec le mail. */
+function Answer({ domain, mail, from, to, onClose, onSent }: { domain: string; mail: MailMessage; from: string; to: string; onClose: () => void; onSent: () => void }) {
+  const key = `${domain} ${keyOf(mail)}`
+  const [text, setText] = useState(replies.get(key) ?? '')
+  const { busy, send } = useSend(domain)
+  async function submit() {
+    const subject = (/^re\s*:/i.test(mail.subject) ? mail.subject : `Re: ${mail.subject}`).slice(0, 250)
+    if (!(await send({ from, to: [to], subject, text, reply: refOf(mail) }))) return
+    replies.delete(key)
+    onClose()
+    onSent()
+  }
+  return (
+    <form
+      noValidate
+      aria-label="Réponse"
+      ref={(el) => el?.scrollIntoView({ block: 'nearest' })}
+      className="shrink-0 mx-3 mb-3 rounded-[10px] bg-input border border-white/10 focus-within:border-white/25"
+      onSubmit={(e) => {
+        e.preventDefault()
+        void submit()
+      }}
+    >
+      {/* L'adresse en entier : un mail peut demander une réponse ailleurs que chez son expéditeur. */}
+      <p className="px-3.5 pt-3 text-[12px] text-t2 break-words">
+        À <span className="text-t1">{to}</span> depuis <span className="text-t1">{from}</span>
+      </p>
+      <textarea
+        aria-label="Votre réponse"
+        autoFocus
+        rows={5}
+        maxLength={100_000}
+        className="block w-full resize-none bg-transparent px-3.5 py-2 text-[13px] leading-relaxed placeholder:text-t3 outline-none"
+        placeholder="Votre réponse"
+        value={text}
+        onChange={(e) => {
+          setText(e.target.value)
+          if (e.target.value.trim()) replies.set(key, e.target.value)
+          else replies.delete(key)
+        }}
+      />
+      <div className="px-2.5 pb-2.5 flex justify-end gap-2">
+        <Button onClick={onClose}>Fermer</Button>
+        <Button type="submit" variant="brand" icon={Send} loading={busy} disabled={!text.trim()}>Envoyer</Button>
+      </div>
+    </form>
+  )
+}
+
+/** `to` : notre adresse, affichée dans la vue de tout le domaine. `ticking` : un clic coche au lieu d'ouvrir. */
 function Row({ m, to, current, ticked, ticking, onTick, onOpen }: { m: MailMessage; to?: { name: string; profile?: Profile }; current: boolean; ticked: boolean; ticking: boolean; onTick: (on: boolean, range: boolean) => void; onOpen: () => void }) {
   return (
     <li className={cx('group relative border-b border-white/5', ticked ? 'bg-white/6' : current ? 'bg-white/8' : 'hover:bg-white/4')}>
@@ -277,12 +344,13 @@ function Row({ m, to, current, ticked, ticking, onTick, onOpen }: { m: MailMessa
       </label>
       <button type="button" className="block w-full pl-9 pr-3.5 py-2.5 text-left" onClick={(e) => (ticking ? onTick(!ticked, e.shiftKey) : onOpen())}>
         <div className="flex items-baseline gap-2">
-          <span className={cx('min-w-0 flex-1 truncate text-[13px]', m.seen ? 'text-t1/80' : 'font-semibold')}>{m.fromName || m.from}</span>
+          <span className={cx('min-w-0 flex-1 truncate text-[13px]', m.seen ? 'text-t1/80' : 'font-semibold')}>{m.sent ? `À ${m.to.join(', ')}` : m.fromName || m.from}</span>
           <time className="shrink-0 text-[11px] text-t3 tnum">{fmtListDate(m.date)}</time>
         </div>
         <div className="mt-0.5 flex items-center gap-2 text-[12px]">
           <span className={cx('min-w-0 flex-1 truncate', m.seen && 'text-t2')}>{m.subject || '(sans objet)'}</span>
           {m.spam && <span className="shrink-0 text-[11px] text-warn">Spam</span>}
+          {m.sent && <span className="shrink-0 text-[11px] text-t2">Envoyé</span>}
           {m.pdf && (
             <span className="shrink-0 inline-flex items-center gap-1 text-[11px] text-t2">
               <Paperclip size={10} /> PDF
@@ -346,7 +414,7 @@ function Body({ body, profileId }: { body: MailContent; profileId?: string }) {
     const w = d.documentElement.scrollWidth
     if (w > f.clientWidth) d.documentElement.style.zoom = String(Math.max(0.5, f.clientWidth / w))
   }
-  const sheet = 'flex-1 min-h-0 mx-3 mb-3 rounded-[10px] bg-white'
+  const sheet = 'flex-1 min-h-[170px] mx-3 mb-3 rounded-[10px] bg-white' // hauteur gardée pendant qu'on répond
   if (!body.html) return <pre className={cx(sheet, 'overflow-auto whitespace-pre-wrap break-words p-5 text-[14px] leading-[1.55] text-[#1c1f26] font-sans select-text')}>{body.text || '(mail vide)'}</pre>
   return <iframe title="Contenu du mail" sandbox="allow-same-origin" className={sheet} srcDoc={body.html} onLoad={(e) => ready(e.currentTarget)} />
 }
