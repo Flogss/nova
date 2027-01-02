@@ -1,9 +1,11 @@
 /// <reference lib="dom" />
+import { execFileSync } from 'node:child_process'
 import { createServer, type Server } from 'node:http'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import './quiet'
 import { detectChrome } from '../../src/main/engine/chrome'
 import { openContext } from '../../src/main/engine/launcher'
 import { evaluateLeaks, probePage } from '../../src/main/engine/checks'
@@ -32,8 +34,14 @@ const profile = (seed: number, noise = true) =>
   }) as unknown as Profile
 
 async function run(p: Profile) {
-  const ctx = await openContext({ executablePath: engine.path!, userDataDir: mkdtempSync(join(tmpdir(), 'feur-engine-')), profile: p, position: { x: 60, y: 60 } })
+  const userDataDir = mkdtempSync(join(tmpdir(), 'feur-engine-'))
+  const ctx = await openContext({ executablePath: engine.path!, userDataDir, profile: p, position: { x: 60, y: 60 } })
   try {
+    // Protection de Chrome coupée = bandeau « --no-sandbox » et sites piégés moins bien contenus.
+    const command = execFileSync('ps', ['-axo', 'command='], { encoding: 'utf8' }).split('\n').find((l) => l.includes(userDataDir) && !l.includes('--type='))
+    expect(command).toBeTruthy()
+    expect(command).not.toContain('--no-sandbox')
+    expect(ctx.pages()).toHaveLength(1)
     await ctx.route('https://api.ipify.org/**', (r) => r.fulfill({ json: { ip: '203.0.113.7' } }))
     const page = ctx.pages()[0] ?? (await ctx.newPage())
     await page.goto(url)
@@ -69,7 +77,7 @@ describe.skipIf(!engine.found)('moteur Chrome', () => {
     expect(a.seen.a).toBe(a.seen.b)
     expect(a.seen.a).not.toBe(b.seen.a)
     expect(a.seen.a).not.toBe(raw.seen.a)
-    if (process.platform === 'darwin') expect(a.seen.dateLocale).toBe('de-DE')
+    if (process.platform === 'darwin') expect(a.seen.dateLocale).toBe('de') // comme un vrai Chrome allemand
 
     expect(a.probe).toMatchObject({ ip: '203.0.113.7', timezone: 'Asia/Tokyo', language: 'de-DE', webrtcIps: [], webdriver: false })
     const verdict = evaluateLeaks(profile(111), a.probe, { realIp: '198.51.100.1', seedUnique: true })

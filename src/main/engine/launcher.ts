@@ -15,6 +15,9 @@ export interface ContextSpec {
   robot?: boolean
 }
 
+/** Langue des dates et des nombres dans un vrai Chrome : celle de son interface, « fr » et non « fr-FR ». */
+const uiLocale = (l: string) => (/^(en-US|pt|zh)/.test(l) ? l : l.startsWith('en') ? 'en-GB' : l.split('-')[0])
+
 /**
  * Lance le vrai Google Chrome avec le dossier du profil. On ne touche ni à l'user-agent ni aux en-têtes
  * (ils resteraient incohérents avec les Client Hints) : seuls langue, fuseau, position, WebRTC et DNS sont réglés.
@@ -39,6 +42,7 @@ export async function openContext(s: ContextSpec): Promise<BrowserContext> {
   const ctx = await chromium.launchPersistentContext(s.userDataDir, {
     executablePath: s.executablePath,
     headless: false,
+    chromiumSandbox: true, // sinon l'outil coupe la protection de Chrome contre les sites piégés
     viewport: null,
     proxy: s.proxyUrl ? { server: s.proxyUrl } : undefined,
     timezoneId: p.timezone,
@@ -48,13 +52,15 @@ export async function openContext(s: ContextSpec): Promise<BrowserContext> {
     acceptDownloads: !s.robot,
   })
   if (p.fingerprint.noise) await ctx.addInitScript({ content: `${noiseSrc}(${p.fingerprint.seed >>> 0})` })
+  // Chrome signale nos réglages par un bandeau, attaché à son premier onglet : gênant, et un site le devine à la hauteur de la barre.
+  const first = ctx.pages().find((x) => x.url() === 'about:blank')
+  const page = first && (await ctx.newPage())
+  await first?.close()
   if (process.platform === 'darwin') {
-    // shortcut: sur macOS, Intl suit la langue du système malgré --lang ; forcé page par page (les workers gardent celle du système).
-    const setLocale = (page: Page) => {
-      ctx.newCDPSession(page).then((cdp) => cdp.send('Emulation.setLocaleOverride', { locale: p.locale })).catch(() => {})
-    }
-    ctx.pages().forEach(setLocale)
-    ctx.on('page', setLocale)
+    // shortcut: sur macOS, Intl suit la langue du système malgré --lang ; forcé page par page.
+    const setLocale = (x: Page) => ctx.newCDPSession(x).then((cdp) => cdp.send('Emulation.setLocaleOverride', { locale: uiLocale(p.locale) })).catch(() => {})
+    ctx.on('page', (x) => void setLocale(x))
+    if (page) await setLocale(page)
   }
   return ctx
 }

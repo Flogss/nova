@@ -26,15 +26,26 @@
     }
 
     const fnToString = Function.prototype.toString
-    const toStringProxy = new Proxy(fnToString, { apply: (target, self, args) => Reflect.apply(target, natives.get(self) || self, args) })
+    const toStringProxy = new Proxy(fnToString, {
+      apply(target, self, args) {
+        try {
+          return Reflect.apply(target, natives.get(self) || self, args)
+        } catch (e) {
+          e.stack = e.stack.replace(/\n +at Object\.apply .*/, '') // sans la trace de ce détour
+          throw e
+        }
+      },
+    })
     natives.set(toStringProxy, fnToString)
     Object.defineProperty(Function.prototype, 'toString', { ...Object.getOwnPropertyDescriptor(Function.prototype, 'toString'), value: toStringProxy })
 
     // ---------- Canvas 2D et WebGL : ~2 % des pixels visibles voient un bit de poids faible inversé ----------
+    // Seulement sur les contours, là où deux machines diffèrent vraiment : dans un aplat, le site sait quelle couleur il doit relire.
+    const sameRgb = (d, p, q) => d[p] === d[q] && d[p + 1] === d[q + 1] && d[p + 2] === d[q + 2]
     const noisePixels = (d, w, h) => {
       if (w < 16 || h < 16) return
       for (let p = 0; p < d.length; p += 4) {
-        if (d[p + 3] === 0) continue
+        if (d[p + 3] === 0 || sameRgb(d, p, p - 4) || sameRgb(d, p, p + 4)) continue
         const r = hash(p >> 2)
         if ((r & 0xff) < 6) d[p + ((r >>> 8) % 3)] ^= 1
       }
@@ -108,6 +119,7 @@
       if (seen.has(channel)) return
       seen.add(channel)
       for (let i = 0; i < data.length; i++) {
+        if (data[i] === data[i - 1] || data[i] === data[i + 1]) continue // silence ou son constant : rien à cacher
         const r = hash(i + channel * 7919)
         if ((r & 0xff) < 4) data[i] += ((r >>> 8) / 0xffffff - 0.5) * 2e-7
       }
