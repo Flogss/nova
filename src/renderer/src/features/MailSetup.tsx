@@ -84,7 +84,7 @@ export function MailSetup({ domain, pending, created }: { domain: string; pendin
               n={1}
               step={step}
               title="Ouvrez votre espace IONOS"
-              text="Choisissez « Créer une adresse e-mail », puis Mail Basic. Pas la redirection : elle vous demanderait une autre adresse."
+              text="Choisissez « Créer une adresse e-mail », puis une boîte Email Basic ou Email Pro. Si IONOS affiche « Commander », elle est payante. Pas la redirection : elle ne garde aucun mail et ne permet pas de répondre."
               action={
                 <Button
                   variant={step === 1 ? 'brand' : 'ghost'}
